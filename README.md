@@ -55,8 +55,11 @@ signs: `C + 45 - digitsum(C)` with the checksum `C = sum(15 - nibble)` over its 
 maximum is 510 (all nibbles zero, C = 480 = 0x1E0), so the ceiling is
 2 + 183 + 70 + 7 x 510 = **3,825** calls for SHA2-128s, counting H_msg as 2 (SHA-256 of the
 message, then MGF1) as in the thread, and 3,824 for SHAKE-128s (H_msg is one SHAKE256 call). A
-random message gives 262.5 steps per layer on average, 2,092.5 calls in all (SHA2). Because a hex
-digit sum is congruent to its value modulo 15, every layer's step count is a multiple of 15.
+random message gives 267.12 steps per layer on average, 2,124.9 calls in all (SHA2; exact
+expectation over the distribution of C, `scripts/expected-steps.py`). The thread's 262.5 steps and
+2,092.5 calls treat the three checksum digits as uniform; they are not (C lies near 240, so its top
+digit is 0 or 1). The 224 honest layer values of this benchmark's vectors average 269.9. Because a
+hex digit sum is congruent to its value modulo 15, every layer's step count is a multiple of 15.
 
 `gobench/slh` is an independent counting verifier for the two 128s sets. It accepts every honest
 vector that circl accepts and reports the per-layer steps of every vector; the vector file records
@@ -81,20 +84,22 @@ the number of workers). All bytes come from SHAKE256 of a fixed label, so `scrip
 regenerates the same vectors on any machine. The ceiling itself needs all 32 nibbles of a layer
 message zero, a 2^-128 event per attempt; the budget shows how far an attacker with modest means gets.
 
-How far it got (`vectors/vecgen.log`; 4 signatures per set, each on its own key):
+How far it got (the 2^30 row: `vectors/vecgen.log`, 4 signatures per set, each on its own key; the
+2^16 and 2^24 rows: one signature per set from trial runs of the same code, not part of the
+published vectors, reproducible with `bin/vecgen -honest 0 -ground 1 -bits 16` or `-bits 24`):
 
 | Attempts per layer message | Steps per layer reached | Calls (SHA2-128s) | Share of the ceiling |
 |---|---|---|---|
 | none (16 honest vectors per set) | 195 to 360 | 2,025 to 2,250 (median 2,137.5) | 53 to 59 % |
 | 2^16 (smoke test) | 375 to 390 | 2,895 | 76 % |
-| 2^24 (the thread's upper estimate) | 405 | 3,090 | 81 % |
+| 2^24 (upper end of the 2^20 to 2^24 per layer suggested in the thread by bernalli) | 405 | 3,090 | 81 % |
 | **2^30 (published vectors)** | **420 on all 7 layers** | **3,195** (SHAKE: 3,194, 3,194, 3,194, 3,209) | **84 %** |
 | 2^128 per layer | 510 | 3,825 | 100 % |
 
 At 2^30 a SHA2 signature took about 2 min 50 s and a SHAKE signature about 9 min on 20 hardware
 threads of an i7-12700H. Each further 2^6 attempts buys about one more step of 15 per layer, so
-the ceiling is out of reach by grinding, and 3,195 calls (1.53 times the random-digest expectation
-of 2,092.5) is what a modest attacker gets. The ceiling column of the results extrapolates the rest
+the ceiling is out of reach by grinding, and 3,195 calls (1.50 times the random-digest expectation
+of 2,124.9) is what a modest attacker gets. The ceiling column of the results extrapolates the rest
 of the way.
 
 ## Results
@@ -146,8 +151,8 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   median, 69,000 and 56,800 on the ground vectors.
 - ML-DSA-65 takes about 4,700 gas worth of time against a price of 17,006; invalid signatures cost
   the same as valid ones.
-- Laptop caveat: the core-throttle counter rose during both runs (thermal events, about 6,000 per
-  run); ECRECOVER stayed at 41.0 to 41.1 µs in every pass. An earlier pair of runs with binaries that
+- Laptop caveat: the core-throttle counter rose during both runs (thermal events, 5,983 and 6,847
+  in the two runs); ECRECOVER stayed at 41.0 to 41.1 µs in every pass. An earlier pair of runs with binaries that
   differed only in their embedded VCS stamp gave the same figures within 2 %.
 - Compared with the thread's figures for RustCrypto (SHA2-128s median, gas): 10,800 (Apple M5 Max),
   14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI); this laptop gives 8,700 with SHA-NI and
@@ -209,10 +214,10 @@ verifier.
 | `third_party/licenses/` | licence files of the Go and Rust standard libraries, glibc, libgcc | as stated in each |
 
 See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for every component of the binaries, and the
-obligation that a binary release has for the statically linked glibc. `reuse lint` (REUSE 3.3) passes
-for all files of this project; it reports two findings inside unmodified third-party files (bor test
-files that embed Solidity sources with the deprecated identifier `GPL-3.0`; a CI script of the
-vendored `zerocopy` crate with SPDX-like strings in shell quoting).
+obligation that a binary release has for the statically linked glibc. `reuse lint` (REUSE 3.3)
+finds licence and copyright information for every file; its one remaining complaint, which makes it
+report the project as not compliant, is the deprecated identifier `GPL-3.0` in four unmodified bor
+test files (Solidity sources embedded as strings), which this repository does not change.
 
 ## Licence
 

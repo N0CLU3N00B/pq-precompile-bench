@@ -22,7 +22,7 @@ linked. The tree keeps every upstream licence file: `COPYING` (GPL-3.0), `COPYIN
 | Patch 1 | `2273ff6504541544b5f090577547c2f8ca649e66` core/vm, params: Keccak-p[1600, n_r] permutation precompile `0x0102` behind a `KeccakF` fork block |
 | Patch 2 | `3c733e08e5c133098766ea287ec3aad2ff0f045f` core/vm: prototype verifier precompiles (Merkle multiproof `0x0103`, WHIR `0x0104`) behind `VerifierBlock` |
 | Patch 3 | `5eb1c78242260763c28b6929081e70ea2a5466ae` core/vm: ML-DSA-65 `0x0113` and SLH-DSA-SHA2-128s `0x0115` verification precompiles |
-| Patch files | `third_party/bor-patches/0001-*.patch` to `0003-*.patch` (`git format-patch v1.3.9-bone..5eb1c7824`) |
+| Patch files | `third_party/bor-patches/0001-*.patch` to `0003-*.patch` (`git format-patch --no-signature v1.3.9-bone..5eb1c7824`) |
 
 Patches 1 and 2 are this project's own research prototypes. Patch 3 ports the precompiles of the
 draft pull request **0xPolygon/bor#2516** (https://github.com/0xPolygon/bor/pull/2516, head

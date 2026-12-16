@@ -16,6 +16,7 @@ their licence texts are in the places named.
 |---|---|---|---|
 | bor (go-ethereum fork) with this project's three precompile patches | `v1.3.9-bone` + 3 commits | LGPL-3.0-or-later | `third_party/bor/` (`COPYING.LESSER`, `COPYING`); provenance `third_party/PROVENANCE.md` |
 | libsecp256k1 (C, bundled in bor) | as in bor | MIT | `third_party/bor/crypto/secp256k1/libsecp256k1/COPYING` |
+| other code bundled in the linked bor packages: `crypto/bn256` (BSD-3-Clause), the `crypto/secp256k1` Go wrapper (BSD-3-Clause), `crypto/blake2b` (BSD-3-Clause, the Go Authors), `metrics` (BSD-2-Clause-style, go-metrics) | as in bor | permissive, as in each directory's licence file or header | `third_party/bor/<directory>/` |
 | cloudflare/circl | v1.6.3 | BSD-3-Clause | `gobench/vendor/github.com/cloudflare/circl/LICENSE` |
 | golang.org/x/crypto, x/exp, x/sync, x/sys | 0.30.0, 2024-06-04, 0.10.0, 0.28.0 | BSD-3-Clause | `gobench/vendor/golang.org/x/*/LICENSE`, `PATENTS` |
 | BurntSushi/toml | v1.4.0 | MIT | `gobench/vendor/github.com/BurntSushi/toml/COPYING` |
@@ -50,3 +51,9 @@ repository supplies the latter (the complete source of everything else and `scri
 binary release therefore has to carry glibc's source package next to the binaries, or the build
 has to change to a C library without this obligation (for example musl, MIT). This repository
 itself contains no binaries.
+
+`pqbench` and `vecgen` are also a "Combined Work" with bor under section 4 of the GNU LGPL v3
+(statically linked). A binary release meets that section with this repository at the release's
+commit: the licence notice (`LICENSES/LGPL-3.0-or-later.txt`, `third_party/bor/COPYING`), the
+complete source of bor and of the harness (`third_party/bor/`, `gobench/`), and the means to relink
+against a modified bor (`gobench/go.mod` points at `third_party/bor`; `scripts/build.sh`).

@@ -112,7 +112,7 @@ func TestGrind(t *testing.T) {
 			t.Fatalf("%v: verifier steps %v, grinder %v", set, c.Steps, g1.Steps)
 		}
 		for j, s := range c.Steps {
-			if s < 300 { // 2^12 attempts: expected best well above the mean 262.5
+			if s < 300 { // 2^12 attempts: expected best well above the mean 267.1
 				t.Fatalf("%v: layer %d only %d steps", set, j, s)
 			}
 		}

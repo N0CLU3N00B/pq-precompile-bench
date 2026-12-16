@@ -63,18 +63,19 @@ precedence = "closest"
 SPDX-FileCopyrightText = "The Decred developers"
 SPDX-License-Identifier = "ISC"
 
-# A CI script of zerocopy that holds SPDX-like strings inside shell quoting.
-[[annotations]]
-path = ["rustbench/vendor/zerocopy-0.8.66/ci/check_packaging.sh"]
-precedence = "override"
-SPDX-FileCopyrightText = "The Fuchsia Authors"
-SPDX-License-Identifier = "BSD-2-Clause OR Apache-2.0 OR MIT"
-
 [[annotations]]
 path = ["rustbench/vendor/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "The authors of each vendored crate (see its licence files)"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# A CI script of zerocopy that holds SPDX-like strings inside shell quoting.
+# After rustbench/vendor/**: of several matching annotations the last one applies.
+[[annotations]]
+path = ["rustbench/vendor/zerocopy-0.8.66/ci/check_packaging.sh"]
+precedence = "override"
+SPDX-FileCopyrightText = "The Fuchsia Authors"
+SPDX-License-Identifier = "BSD-2-Clause OR Apache-2.0 OR MIT"
 
 # Licence files of the toolchains' runtime libraries.
 [[annotations]]
