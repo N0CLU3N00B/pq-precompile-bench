@@ -82,6 +82,8 @@ report() { # <class lines> <class> <label> <allow>
 
 for b in pqbench vecgen slhbench slhbench-soft-sha2; do
   f=$bin/$b
+  # The USB bundle leaves out vecgen (only needed to make vectors); every other binary is required.
+  if [ "$b" = vecgen ] && [ ! -e "$f" ]; then echo "== vecgen: not present (bundle), skipped"; continue; fi
   echo "== $b ($(sha256sum "$f" | cut -c1-16)...)"
   desc=$(LC_ALL=C file -b "$f")
   echo "  file: $desc"

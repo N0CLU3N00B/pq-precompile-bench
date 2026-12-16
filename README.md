@@ -153,9 +153,10 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   the same as valid ones.
 - Laptop caveat: the core-throttle counter rose during both runs (thermal events, 4,337 and 4,941
   in the two runs); ECRECOVER stayed at 40.9 to 41.0 µs in every pass.
-- The C library matters for the Rust reference only. An earlier pair of runs of the same code linked
-  against glibc instead of musl gave the same figures for everything in Go (bor, circl, ECRECOVER)
-  within 0.3 %, but RustCrypto 4 to 7 % faster: under musl each verification costs about 3.6 µs more
+- The C library matters mainly for the Rust reference. An earlier pair of runs of the same code
+  linked against glibc instead of musl gave the same figures for bor `0x0115`, `0x0113`, `0x0102`
+  and ECRECOVER within 0.3 % (the circl SHAKE path was 1 to 2 % slower then, within run-to-run
+  variation), but RustCrypto 3 to 6 % faster: under musl each verification costs about 3.6 µs more
   in its fixed part and 2 to 5 % more per hash call. Parsing and verification in slh-dsa 0.2.0 do
   not allocate (the signature is copied into stack arrays), so the likely cause is musl's plain
   `memcpy`/`memset`, where glibc picks vectorised versions at run time; this was not profiled. The
