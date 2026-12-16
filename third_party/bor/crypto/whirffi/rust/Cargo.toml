@@ -1,0 +1,28 @@
+# Prototype only: a C ABI around the WHIR reference implementation's documented verifier API,
+# for the WHIR_VERIFY precompile of the local bor prototype. Not for production.
+[package]
+name = "whir-ffi"
+version = "0.0.1"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "whir-ffi-gen"
+path = "src/bin/gen.rs"
+
+[dependencies]
+# worldfnd/whir (MIT OR Apache-2.0), used through its public API only, at the commit read on 2026-12-09.
+# default-features = false: no rayon thread pool inside the node.
+whir = { git = "https://github.com/worldfnd/whir", rev = "6f8c499e64d004a9cff98f25e904939f96842780", default-features = false }
+ark-ff = { version = "0.6", default-features = false, features = ["std"] }
+ark-serialize = "0.6"
+hex = "0.4"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"

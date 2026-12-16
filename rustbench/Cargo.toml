@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Alex (Stoney)
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "slhbench"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Times RustCrypto slh-dsa verification on the slhdsa-bench-pack vectors"
+
+[dependencies]
+# The version the ethresear.ch post (thread 26443) measured.
+slh-dsa = "=0.2.0"
+
+[lints.rust]
+# scripts/build.sh builds a second binary with sha2's portable backend
+# (--cfg sha2_backend="soft") to stand in for a CPU without SHA-NI.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(sha2_backend, values("soft"))'] }
+
+[profile.release]
+# Cargo's release defaults otherwise; no target-cpu (built for baseline x86-64).
+debug = false
+strip = "debuginfo"

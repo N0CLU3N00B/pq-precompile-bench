@@ -1,0 +1,52 @@
+<!--
+SPDX-FileCopyrightText: 2026 Alex (Stoney)
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Third-party components
+
+This project's own files (harness, scripts, documentation, vectors, results) are Apache-2.0
+(`LICENSE`, `LICENSES/Apache-2.0.txt`). The binaries built by `scripts/build.sh` also contain the
+components below. Their full source is in this repository unless the last column says otherwise;
+their licence texts are in the places named.
+
+## `pqbench`, `vecgen` (Go, cgo, statically linked)
+
+| Component | Version | Licence | Source and licence text |
+|---|---|---|---|
+| bor (go-ethereum fork) with this project's three precompile patches | `v1.3.9-bone` + 3 commits | LGPL-3.0-or-later | `third_party/bor/` (`COPYING.LESSER`, `COPYING`); provenance `third_party/PROVENANCE.md` |
+| libsecp256k1 (C, bundled in bor) | as in bor | MIT | `third_party/bor/crypto/secp256k1/libsecp256k1/COPYING` |
+| cloudflare/circl | v1.6.3 | BSD-3-Clause | `gobench/vendor/github.com/cloudflare/circl/LICENSE` |
+| golang.org/x/crypto, x/exp, x/sync, x/sys | 0.30.0, 2024-06-04, 0.10.0, 0.28.0 | BSD-3-Clause | `gobench/vendor/golang.org/x/*/LICENSE`, `PATENTS` |
+| BurntSushi/toml | v1.4.0 | MIT | `gobench/vendor/github.com/BurntSushi/toml/COPYING` |
+| bits-and-blooms/bitset | v1.10.0 | BSD-3-Clause | `gobench/vendor/github.com/bits-and-blooms/bitset/LICENSE` |
+| consensys/bavard, consensys/gnark-crypto | v0.1.13, v0.12.1 | Apache-2.0 | `gobench/vendor/github.com/consensys/*/LICENSE` |
+| crate-crypto/go-kzg-4844 | v0.7.0 | Apache-2.0 | `gobench/vendor/github.com/crate-crypto/go-kzg-4844/LICENSE` |
+| hashicorp/golang-lru | v1.0.2 | MPL-2.0 | `gobench/vendor/github.com/hashicorp/golang-lru/` (source and `LICENSE`) |
+| holiman/uint256 | v1.2.4 | BSD-3-Clause | `gobench/vendor/github.com/holiman/uint256/COPYING` |
+| mmcloughlin/addchain | v0.4.0 | BSD-3-Clause | `gobench/vendor/github.com/mmcloughlin/addchain/LICENSE` |
+| shirou/gopsutil | v3.21.11 | BSD-3-Clause | `gobench/vendor/github.com/shirou/gopsutil/LICENSE` |
+| tklauser/go-sysconf, tklauser/numcpus | v0.3.11, v0.6.0 | BSD-3-Clause, Apache-2.0 | `gobench/vendor/github.com/tklauser/*/LICENSE` |
+| rsc.io/tmplfunc | v0.0.3 | BSD-3-Clause | `gobench/vendor/rsc.io/tmplfunc/LICENSE` |
+| Go standard library and runtime | go1.22.12 | BSD-3-Clause | `third_party/licenses/go-stdlib-go1.22.12/`; source: the Go 1.22.12 distribution (https://go.dev/dl/) |
+| GNU C Library (static) | 2.39 (Ubuntu 2.39-0ubuntu8.13) | LGPL-2.1-or-later | `third_party/licenses/glibc/copyright`; source: **not in this repository**, see below |
+| libgcc (static) | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | GPL-3.0-or-later WITH GCC-exception-3.1 | `third_party/licenses/libgcc/copyright` |
+
+## `slhbench`, `slhbench-soft-sha2` (Rust, statically linked)
+
+| Component | Version | Licence | Source and licence text |
+|---|---|---|---|
+| RustCrypto slh-dsa and its dependencies (sha2, keccak, shake, hybrid-array, digest, signature, ...) | `rustbench/Cargo.lock` | MIT OR Apache-2.0 (zerocopy: BSD-2-Clause OR Apache-2.0 OR MIT) | `rustbench/vendor/<crate>-<version>/LICENSE-*` |
+| Rust standard library | 1.99.1 | MIT OR Apache-2.0 (with the components listed in `COPYRIGHT-library.html`) | `third_party/licenses/rust-std-1.99.1/` |
+| GNU C Library, libgcc (static) | as above | as above | as above |
+
+## The static C runtime in a binary release
+
+The binaries are linked statically against glibc so that they run on any x86-64 Linux, including
+a live system without installation. glibc is LGPL-2.1-or-later. Whoever distributes the binaries
+(for example as release assets) must, per section 6 of that licence, also provide the corresponding
+glibc source (Ubuntu's source package `glibc` 2.39-0ubuntu8.13) and enough to relink: this
+repository supplies the latter (the complete source of everything else and `scripts/build.sh`). A
+binary release therefore has to carry glibc's source package next to the binaries, or the build
+has to change to a C library without this obligation (for example musl, MIT). This repository
+itself contains no binaries.

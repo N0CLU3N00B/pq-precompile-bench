@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alex (Stoney)
+# SPDX-License-Identifier: Apache-2.0
+#
+# Builds the static x86-64 binaries of the bundle into bin/ and writes
+# bin/SHA256SUMS. Baseline x86-64 only: GOAMD64=v1, no target-cpu, no
+# -march; code paths for SHA-NI, AVX2 or AVX-512 exist only behind the
+# libraries' own CPUID checks (see scripts/check-binaries.sh).
+#
+# Toolchain the published binaries were built with (other versions build,
+# but give other bytes):
+#   Go 1.22.12 linux/amd64 (go1.22.12.linux-amd64.tar.gz, SHA-256
+#     4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43)
+#   Rust 1.99.1 x86_64-unknown-linux-gnu
+#   gcc 13.3.0 and glibc 2.39 static (Ubuntu 24.04: gcc 13.3.0-6ubuntu2~24.04.1, libc6-dev 2.39-0ubuntu8.13)
+# Network: only for the crates of Cargo.lock (fetched once); Go is vendored.
+#
+# Usage: scripts/build.sh [output dir, default bin]
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/bin}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+want_go=go1.22.12
+want_rust=1.99.1
+have_go=$(go env GOVERSION)
+have_rust=$(rustc --version | awk '{print $2}')
+[ "$have_go" = "$want_go" ] || echo "build.sh: warning: $have_go, the published binaries used $want_go" >&2
+[ "$have_rust" = "$want_rust" ] || echo "build.sh: warning: rustc $have_rust, the published binaries used $want_rust" >&2
+
+# Go: cgo for libsecp256k1 (as bor builds it), linked statically against glibc.
+# -trimpath and no C debug info keep local paths out of the binary.
+# Go sources come from gobench/vendor (go mod vendor; bor's packages from
+# third_party/bor), so the Go part builds without network.
+export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CFLAGS=-O2 GOFLAGS=-mod=vendor
+for cmd in pqbench vecgen; do
+  # netgo,osusergo: Go's own resolver and user lookup (bor pulls in package
+  # net; the bench never resolves names), so no glibc NSS code is linked.
+  (cd "$root/gobench" && go build -trimpath -tags netgo,osusergo \
+    -ldflags '-w -buildid= -linkmode external -extldflags "-static"' \
+    -o "$out/$cmd" "./cmd/$cmd")
+done
+
+# Rust: static glibc, baseline target. Paths of the crate sources and of this
+# checkout are remapped so that panic locations carry no local path.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+remap="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/src"
+build_rust() { # <name> <extra rustflags>
+  (cd "$root/rustbench" && \
+    CARGO_TARGET_DIR="$root/build/rust-$1" \
+    RUSTFLAGS="-C target-feature=+crt-static $remap $2" \
+    cargo build --release --locked --target x86_64-unknown-linux-gnu)
+  cp "$root/build/rust-$1/x86_64-unknown-linux-gnu/release/slhbench" "$out/$1"
+}
+build_rust slhbench ""
+# sha2's portable backend: the SHA-256 code a CPU without SHA-NI runs, for
+# emulating such a CPU on one that has SHA-NI (run.sh --emulate-no-sha-ni).
+build_rust slhbench-soft-sha2 '--cfg sha2_backend="soft"'
+
+(cd "$out" && sha256sum pqbench vecgen slhbench slhbench-soft-sha2 > SHA256SUMS)
+cat "$out/SHA256SUMS"

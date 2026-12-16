@@ -1,0 +1,878 @@
+From 2273ff6504541544b5f090577547c2f8ca649e66 Mon Sep 17 00:00:00 2001
+From: Claude Code <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 14:29:03 +0000
+Subject: [PATCH 1/3] core/vm, params: add the Keccak-p[1600, n_r] permutation
+ precompile behind a KeccakF fork block
+
+A precompile at 0x102 that applies Keccak-p[1600, n_r] (FIPS 202, section 3.3) to a 200-byte state:
+input rounds (4 bytes, big-endian, 1..24) || state (200 bytes), output the permuted state (200 bytes),
+lanes little-endian in the order x + 5y. Rounds 24 is Keccak-f[1600]; rounds 12 is the permutation
+of TurboSHAKE and KangarooTwelve (RFC 9861). Gas: 12 + 3 * rounds. Malformed input (length other
+than 204, rounds outside 1..24) fails the call.
+
+The precompile is active from ChainConfig.KeccakFBlock, a fork of its own that needs Cancun (at or
+before it) and is independent of Prague. It is added to the Cancun set; the address is pre-warmed
+through ActivePrecompiles like every precompile.
+
+Tests: the Keccak team's Keccak-f[1600] vectors (XKCP KeccakF-1600-IntermediateValues.txt), the
+TurboSHAKE vectors of RFC 9861 section 5, NIST's SHA3-256/SHA3-512/SHAKE256 Msg0 examples, a
+cross-check against golang.org/x/crypto/sha3 (SHA3-256, SHA3-512, SHAKE256, Keccak-256 on 0..300
+bytes), the round constants recomputed from the LFSR, reduced rounds composed with a separately
+written round function, gas, out-of-gas, malformed input, fork gating and fork ordering.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ core/vm/contracts.go                          |  17 +
+ core/vm/contracts_keccakf.go                  | 159 +++++++
+ core/vm/contracts_keccakf_test.go             | 407 ++++++++++++++++++
+ core/vm/contracts_test.go                     |   1 +
+ core/vm/evm.go                                |   2 +
+ .../vm/testdata/precompiles/fail-keccakF.json |  42 ++
+ core/vm/testdata/precompiles/keccakF.json     |  40 ++
+ params/config.go                              |  29 ++
+ params/protocol_params.go                     |   3 +
+ 9 files changed, 700 insertions(+)
+ create mode 100644 core/vm/contracts_keccakf.go
+ create mode 100644 core/vm/contracts_keccakf_test.go
+ create mode 100644 core/vm/testdata/precompiles/fail-keccakF.json
+ create mode 100644 core/vm/testdata/precompiles/keccakF.json
+
+diff --git a/core/vm/contracts.go b/core/vm/contracts.go
+index 382c1ab40..2828c03d5 100644
+--- a/core/vm/contracts.go
++++ b/core/vm/contracts.go
+@@ -108,6 +108,17 @@ var PrecompiledContractsCancun = map[common.Address]PrecompiledContract{
+ 	common.BytesToAddress([]byte{0x01, 0x00}): &p256Verify{},
+ }
+ 
++// PrecompiledContractsKeccakF contains the Cancun set plus the Keccak-p[1600, n_r]
++// permutation, active from the KeccakF fork block.
++var PrecompiledContractsKeccakF = func() map[common.Address]PrecompiledContract {
++	m := make(map[common.Address]PrecompiledContract, len(PrecompiledContractsCancun)+1)
++	for k, v := range PrecompiledContractsCancun {
++		m[k] = v
++	}
++	m[KeccakFAddress] = &keccakF{}
++	return m
++}()
++
+ // PrecompiledContractsBLS contains the set of pre-compiled Ethereum
+ // contracts specified in EIP-2537. These are exported for testing purposes.
+ var PrecompiledContractsBLS = map[common.Address]PrecompiledContract{
+@@ -123,6 +134,7 @@ var PrecompiledContractsBLS = map[common.Address]PrecompiledContract{
+ }
+ 
+ var (
++	PrecompiledAddressesKeccakF   []common.Address
+ 	PrecompiledAddressesCancun    []common.Address
+ 	PrecompiledAddressesBerlin    []common.Address
+ 	PrecompiledAddressesIstanbul  []common.Address
+@@ -149,11 +161,16 @@ func init() {
+ 	for k := range PrecompiledContractsCancun {
+ 		PrecompiledAddressesCancun = append(PrecompiledAddressesCancun, k)
+ 	}
++	for k := range PrecompiledContractsKeccakF {
++		PrecompiledAddressesKeccakF = append(PrecompiledAddressesKeccakF, k)
++	}
+ }
+ 
+ // ActivePrecompiles returns the precompiles enabled with the current configuration.
+ func ActivePrecompiles(rules params.Rules) []common.Address {
+ 	switch {
++	case rules.IsKeccakF && rules.IsCancun:
++		return PrecompiledAddressesKeccakF
+ 	case rules.IsCancun:
+ 		return PrecompiledAddressesCancun
+ 	case rules.IsBerlin:
+diff --git a/core/vm/contracts_keccakf.go b/core/vm/contracts_keccakf.go
+new file mode 100644
+index 000000000..9cb0d021f
+--- /dev/null
++++ b/core/vm/contracts_keccakf.go
+@@ -0,0 +1,159 @@
++// Copyright 2026 The go-ethereum Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package vm
++
++import (
++	"encoding/binary"
++	"errors"
++	"math/bits"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/params"
++)
++
++// KeccakFAddress is the address of the Keccak-p[1600, n_r] precompile: the lowest address of
++// the range EIP-7587 reserves for chain-specific precompiles (0x100-0x1ff) that no RIP
++// claimed when this was written (0x100 P256VERIFY, 0x101 RIP-7728, 0x1ff RIP-7875).
++var KeccakFAddress = common.BytesToAddress([]byte{0x01, 0x02})
++
++// keccakF implements the Keccak-p[1600, n_r] permutation (FIPS 202, section 3.3) as a
++// precompiled contract.
++//
++// Input (204 bytes):  rounds (4 bytes, big-endian, 1..24) || state (200 bytes)
++// Output (200 bytes): the permuted state.
++//
++// The state is the 25 lanes A[x, y] in the order x + 5y, each lane a 64-bit little-endian
++// word: the byte order of FIPS 202 and of the Keccak team's reference code. With rounds = 24
++// the permutation is Keccak-f[1600]; with rounds = n < 24 it is Keccak-p[1600, n], which runs
++// the last n rounds (round indices 24-n .. 23), as TurboSHAKE and KangarooTwelve use with
++// n = 12.
++type keccakF struct{}
++
++const (
++	keccakFInputLength = 4 + 200
++	keccakFStateLength = 200
++	keccakFMaxRounds   = 24
++)
++
++var (
++	errKeccakFInvalidInputLength = errors.New("invalid input length")
++	errKeccakFInvalidRounds      = errors.New("invalid number of rounds")
++)
++
++// RequiredGas returns the gas required to execute the pre-compiled contract. A malformed
++// input costs nothing here; Run then fails and the call consumes all the gas given to it.
++func (c *keccakF) RequiredGas(input []byte) uint64 {
++	if len(input) != keccakFInputLength {
++		return 0
++	}
++	rounds := binary.BigEndian.Uint32(input[0:4])
++	if rounds == 0 || rounds > keccakFMaxRounds {
++		return 0
++	}
++	return params.KeccakFBaseGas + uint64(rounds)*params.KeccakFPerRoundGas
++}
++
++func (c *keccakF) Run(input []byte) ([]byte, error) {
++	if len(input) != keccakFInputLength {
++		return nil, errKeccakFInvalidInputLength
++	}
++	rounds := binary.BigEndian.Uint32(input[0:4])
++	if rounds == 0 || rounds > keccakFMaxRounds {
++		return nil, errKeccakFInvalidRounds
++	}
++	var a [25]uint64
++	for i := 0; i < 25; i++ {
++		a[i] = binary.LittleEndian.Uint64(input[4+8*i:])
++	}
++	keccakP1600(&a, int(rounds))
++
++	output := make([]byte, keccakFStateLength)
++	for i := 0; i < 25; i++ {
++		binary.LittleEndian.PutUint64(output[8*i:], a[i])
++	}
++	return output, nil
++}
++
++// keccakRoundConstants are RC[i_r] for i_r = 0..23 (FIPS 202, Algorithm 6). The test
++// recomputes them from the rc(t) LFSR of Algorithm 5.
++var keccakRoundConstants = [24]uint64{
++	0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
++	0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
++	0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
++	0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
++	0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
++	0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
++}
++
++// keccakRho[x+5y] is the rotation offset of lane (x, y) (FIPS 202, Table 2).
++var keccakRho = [25]int{
++	0, 1, 62, 28, 27,
++	36, 44, 6, 55, 20,
++	3, 10, 43, 25, 39,
++	41, 45, 15, 21, 8,
++	18, 2, 61, 56, 14,
++}
++
++// keccakPi[x+5y] is the index the lane (x, y) moves to under pi: A'[y, 2x+3y] = A[x, y].
++var keccakPi = func() (pi [25]int) {
++	for x := 0; x < 5; x++ {
++		for y := 0; y < 5; y++ {
++			pi[x+5*y] = y + 5*((2*x+3*y)%5)
++		}
++	}
++	return pi
++}()
++
++// keccakP1600 applies the last n rounds of Keccak-f[1600] to a, 1 <= n <= 24.
++func keccakP1600(a *[25]uint64, n int) {
++	var b [25]uint64
++	for ir := keccakFMaxRounds - n; ir < keccakFMaxRounds; ir++ {
++		// theta
++		c0 := a[0] ^ a[5] ^ a[10] ^ a[15] ^ a[20]
++		c1 := a[1] ^ a[6] ^ a[11] ^ a[16] ^ a[21]
++		c2 := a[2] ^ a[7] ^ a[12] ^ a[17] ^ a[22]
++		c3 := a[3] ^ a[8] ^ a[13] ^ a[18] ^ a[23]
++		c4 := a[4] ^ a[9] ^ a[14] ^ a[19] ^ a[24]
++		d0 := c4 ^ bits.RotateLeft64(c1, 1)
++		d1 := c0 ^ bits.RotateLeft64(c2, 1)
++		d2 := c1 ^ bits.RotateLeft64(c3, 1)
++		d3 := c2 ^ bits.RotateLeft64(c4, 1)
++		d4 := c3 ^ bits.RotateLeft64(c0, 1)
++		for y := 0; y < 25; y += 5 {
++			a[y] ^= d0
++			a[y+1] ^= d1
++			a[y+2] ^= d2
++			a[y+3] ^= d3
++			a[y+4] ^= d4
++		}
++		// rho and pi
++		for i := 0; i < 25; i++ {
++			b[keccakPi[i]] = bits.RotateLeft64(a[i], keccakRho[i])
++		}
++		// chi
++		for y := 0; y < 25; y += 5 {
++			b0, b1, b2, b3, b4 := b[y], b[y+1], b[y+2], b[y+3], b[y+4]
++			a[y] = b0 ^ (^b1 & b2)
++			a[y+1] = b1 ^ (^b2 & b3)
++			a[y+2] = b2 ^ (^b3 & b4)
++			a[y+3] = b3 ^ (^b4 & b0)
++			a[y+4] = b4 ^ (^b0 & b1)
++		}
++		// iota
++		a[0] ^= keccakRoundConstants[ir]
++	}
++}
+diff --git a/core/vm/contracts_keccakf_test.go b/core/vm/contracts_keccakf_test.go
+new file mode 100644
+index 000000000..e851ceec2
+--- /dev/null
++++ b/core/vm/contracts_keccakf_test.go
+@@ -0,0 +1,407 @@
++// Copyright 2026 The go-ethereum Authors
++// This file is part of the go-ethereum library.
++//
++// The go-ethereum library is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Lesser General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// The go-ethereum library is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
++// GNU Lesser General Public License for more details.
++//
++// You should have received a copy of the GNU Lesser General Public License
++// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
++
++package vm
++
++import (
++	"bytes"
++	"encoding/binary"
++	"encoding/hex"
++	"fmt"
++	"math/big"
++	"math/rand"
++	"strings"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/params"
++	"golang.org/x/crypto/sha3"
++)
++
++func TestPrecompiledKeccakF(t *testing.T)      { testJson("keccakF", keccakFAddrHex(), t) }
++func TestPrecompiledKeccakFFail(t *testing.T)  { testJsonFail("keccakF", keccakFAddrHex(), t) }
++func BenchmarkPrecompiledKeccakF(b *testing.B) { benchJson("keccakF", keccakFAddrHex(), b) }
++func keccakFAddrHex() string                   { return hex.EncodeToString(KeccakFAddress.Bytes()) }
++
++// BenchmarkKeccakFReference times one permutation through golang.org/x/crypto/sha3 (the code
++// behind the KECCAK256 opcode: a 32-byte message is one block) and through keccakP1600, for
++// comparison with the precompile benchmark.
++func BenchmarkKeccakFReference(b *testing.B) {
++	b.Run("x/crypto-Keccak256-32B", func(b *testing.B) {
++		msg := make([]byte, 32)
++		h := sha3.NewLegacyKeccak256()
++		out := make([]byte, 0, 32)
++		for i := 0; i < b.N; i++ {
++			h.Reset()
++			h.Write(msg)
++			out = h.Sum(out[:0])
++		}
++	})
++	for _, n := range []int{24, 12} {
++		b.Run(fmt.Sprintf("keccakP1600-%d", n), func(b *testing.B) {
++			var a [25]uint64
++			for i := 0; i < b.N; i++ {
++				keccakP1600(&a, n)
++			}
++		})
++	}
++}
++
++func TestPrecompiledKeccakFOOG(t *testing.T) {
++	tests, err := loadJson("keccakF")
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, test := range tests {
++		testPrecompiledOOG(keccakFAddrHex(), test, t)
++	}
++}
++
++// keccakFCall runs the precompile on (rounds, state) through RunPrecompiledContract.
++func keccakFCall(t *testing.T, rounds uint32, state []byte) []byte {
++	t.Helper()
++	in := make([]byte, keccakFInputLength)
++	binary.BigEndian.PutUint32(in, rounds)
++	copy(in[4:], state)
++	p := &keccakF{}
++	out, _, err := RunPrecompiledContract(p, in, p.RequiredGas(in))
++	if err != nil {
++		t.Fatalf("rounds %d: %v", rounds, err)
++	}
++	return out
++}
++
++// sponge is a plain sponge over the precompile: rate in bytes, domain byte ds (0x01 Keccak,
++// 0x06 SHA-3, 0x1F SHAKE, 0x01..0x7F TurboSHAKE), final bit 0x80 in the last rate byte.
++func sponge(t *testing.T, rounds uint32, rate int, ds byte, msg []byte, outLen int) []byte {
++	t.Helper()
++	state := make([]byte, 200)
++	padded := append(append([]byte{}, msg...), ds)
++	for len(padded)%rate != 0 {
++		padded = append(padded, 0)
++	}
++	padded[len(padded)-1] |= 0x80
++	for off := 0; off < len(padded); off += rate {
++		for i := 0; i < rate; i++ {
++			state[i] ^= padded[off+i]
++		}
++		state = keccakFCall(t, rounds, state)
++	}
++	var out []byte
++	for {
++		out = append(out, state[:rate]...)
++		if len(out) >= outLen {
++			return out[:outLen]
++		}
++		state = keccakFCall(t, rounds, state)
++	}
++}
++
++func unhex(t *testing.T, s string) []byte {
++	t.Helper()
++	b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
++	if err != nil {
++		t.Fatal(err)
++	}
++	return b
++}
++
++// Published vectors. Keccak-f[1600]: the Keccak team's KeccakF-1600-IntermediateValues.txt
++// (XKCP, tests/TestVectors), the all-zero state and the second permutation of its output.
++// Keccak-p[1600, 12]: TurboSHAKE, RFC 9861 section 5. SHA-3 and SHAKE: the NIST examples
++// SHA3-256_Msg0, SHA3-512_Msg0 and SHAKE256_Msg0 (csrc.nist.gov).
++const (
++	xkcpZeroAfterOne = "E7DDE140798F25F18A47C033F9CCD584EEA95AA61E2698D54D49806F304715BD57D05362054E288BD46F8E7F2DA497FFC44746A4A0E5FE90762E19D60CDA5B8C9C05191BF7A630AD64FC8FD0B75A933035D617233FA95AEB0321710D26E6A6A95F55CFDB167CA58126C84703CD31B8439F56A5111A2FF20161AED9215A63E505F270C98CF2FEBE641166C47B95703661CB0ED04F555A7CB8C832CF1C8AE83E8C14263AAE22790C94E409C5A224F94118C26504E72635F5163BA1307FE944F67549A2EC5C7BFFF1EA"
++	xkcpZeroAfterTwo = "3CCB6EF94D955C2D6DB55770D02C336A6C6BD770128D3D0994D06955B2D9208A56F1E7E5994F9C4F38FB65DAA2B957F90DAF7512AE3D7785F710D8C347F2F4FA59879AF7E69E1B1F25B498EE0FCCFEE4A168CEB9B661CE684F978FBAC466EADEF5B1AF6E833DC433D9DB1927045406E065128309F0A9F87C434717BFA64954FD404B99D833ADDD9774E70B5DFCD5EA483CB0B755EEC8B8E3E9429E646E22A0917BDDBAE729310E90E8CCA3FAC59E2A20B63D1C4E4602345B59104CA4624E9F605CBF8F6AD26CD020"
++)
++
++func TestKeccakFPublishedVectors(t *testing.T) {
++	one := keccakFCall(t, 24, make([]byte, 200))
++	if want := unhex(t, xkcpZeroAfterOne); !bytes.Equal(one, want) {
++		t.Fatalf("Keccak-f[1600](0): got %X", one)
++	}
++	if got, want := keccakFCall(t, 24, one), unhex(t, xkcpZeroAfterTwo); !bytes.Equal(got, want) {
++		t.Fatalf("Keccak-f[1600](Keccak-f[1600](0)): got %X", got)
++	}
++	for _, v := range []struct {
++		name   string
++		rounds uint32
++		rate   int
++		ds     byte
++		msg    string
++		outLen int
++		want   string
++	}{
++		{"TurboSHAKE128(empty, D=1F, 32), RFC 9861", 12, 168, 0x1f, "", 32,
++			"1E 41 5F 1C 59 83 AF F2 16 92 17 27 7D 17 BB 53 8C D9 45 A3 97 DD EC 54 1F 1C E4 1A F2 C1 B7 4C"},
++		{"TurboSHAKE128(empty, D=1F, 64), RFC 9861", 12, 168, 0x1f, "", 64,
++			"1E 41 5F 1C 59 83 AF F2 16 92 17 27 7D 17 BB 53 8C D9 45 A3 97 DD EC 54 1F 1C E4 1A F2 C1 B7 4C 3E 8C CA E2 A4 DA E5 6C 84 A0 4C 23 85 C0 3C 15 E8 19 3B DF 58 73 73 63 32 16 91 C0 54 62 C8 DF"},
++		{"TurboSHAKE256(empty, D=1F, 64), RFC 9861", 12, 136, 0x1f, "", 64,
++			"36 7A 32 9D AF EA 87 1C 78 02 EC 67 F9 05 AE 13 C5 76 95 DC 2C 66 63 C6 10 35 F5 9A 18 F8 E7 DB 11 ED C0 E1 2E 91 EA 60 EB 6B 32 DF 06 DD 7F 00 2F BA FA BB 6E 13 EC 1C C2 0D 99 55 47 60 0D B0"},
++		{"SHA3-256(empty), NIST", 24, 136, 0x06, "", 32,
++			"A7 FF C6 F8 BF 1E D7 66 51 C1 47 56 A0 61 D6 62 F5 80 FF 4D E4 3B 49 FA 82 D8 0A 4B 80 F8 43 4A"},
++		{"SHA3-512(empty), NIST", 24, 72, 0x06, "", 64,
++			"A6 9F 73 CC A2 3A 9A C5 C8 B5 67 DC 18 5A 75 6E 97 C9 82 16 4F E2 58 59 E0 D1 DC C1 47 5C 80 A6 15 B2 12 3A F1 F5 F9 4C 11 E3 E9 40 2C 3A C5 58 F5 00 19 9D 95 B6 D3 E3 01 75 85 86 28 1D CD 26"},
++		{"SHAKE256(empty, 64), NIST", 24, 136, 0x1f, "", 64,
++			"46 B9 DD 2B 0B A8 8D 13 23 3B 3F EB 74 3E EB 24 3F CD 52 EA 62 B8 1B 82 B5 0C 27 64 6E D5 76 2F D7 5D C4 DD D8 C0 F2 00 CB 05 01 9D 67 B5 92 F6 FC 82 1C 49 47 9A B4 86 40 29 2E AC B3 B7 C4 BE"},
++	} {
++		if got := sponge(t, v.rounds, v.rate, v.ds, unhex(t, v.msg), v.outLen); !bytes.Equal(got, unhex(t, v.want)) {
++			t.Errorf("%s: got %X", v.name, got)
++		}
++	}
++}
++
++// TestKeccakFRoundConstants recomputes RC from the rc(t) LFSR (FIPS 202, Algorithms 5 and 6).
++func TestKeccakFRoundConstants(t *testing.T) {
++	rc := func(tt int) uint64 {
++		if tt%255 == 0 {
++			return 1
++		}
++		r := uint16(1) // R = 10000000 as bits R[0..7], R[0] is the low bit here
++		for i := 1; i <= tt%255; i++ {
++			r <<= 1 // R = 0 || R
++			b8 := (r >> 8) & 1
++			r ^= b8 | b8<<4 | b8<<5 | b8<<6
++			r &= 0xff
++		}
++		return uint64(r & 1)
++	}
++	for ir := 0; ir < 24; ir++ {
++		var want uint64
++		for j := 0; j <= 6; j++ {
++			want |= rc(j+7*ir) << ((1 << j) - 1)
++		}
++		if keccakRoundConstants[ir] != want {
++			t.Errorf("RC[%d] = %#x, want %#x", ir, keccakRoundConstants[ir], want)
++		}
++	}
++}
++
++// TestKeccakFAgainstXCrypto checks the 24-round permutation against golang.org/x/crypto/sha3
++// through four sponges (SHA3-256, SHA3-512, SHAKE256, legacy Keccak-256) on random messages
++// of every length from 0 to 300 bytes, which crosses one to three rate blocks.
++func TestKeccakFAgainstXCrypto(t *testing.T) {
++	rng := rand.New(rand.NewSource(1600))
++	for n := 0; n <= 300; n++ {
++		msg := make([]byte, n)
++		rng.Read(msg)
++
++		h256 := sha3.Sum256(msg)
++		if got := sponge(t, 24, 136, 0x06, msg, 32); !bytes.Equal(got, h256[:]) {
++			t.Fatalf("SHA3-256 len %d: got %x want %x", n, got, h256)
++		}
++		h512 := sha3.Sum512(msg)
++		if got := sponge(t, 24, 72, 0x06, msg, 64); !bytes.Equal(got, h512[:]) {
++			t.Fatalf("SHA3-512 len %d: got %x want %x", n, got, h512)
++		}
++		shake := make([]byte, 300) // longer than one rate block: exercises the squeeze
++		sha3.ShakeSum256(shake, msg)
++		if got := sponge(t, 24, 136, 0x1f, msg, 300); !bytes.Equal(got, shake) {
++			t.Fatalf("SHAKE256 len %d: got %x want %x", n, got, shake)
++		}
++		k := sha3.NewLegacyKeccak256()
++		k.Write(msg)
++		if got := sponge(t, 24, 136, 0x01, msg, 32); !bytes.Equal(got, k.Sum(nil)) {
++			t.Fatalf("Keccak-256 len %d: got %x want %x", n, got, k.Sum(nil))
++		}
++	}
++}
++
++// TestKeccakFRoundsCompose checks that Keccak-p[1600, n] runs the last n rounds: applying
++// rounds 0..23-n by hand and then the precompile with n rounds gives Keccak-f[1600].
++func TestKeccakFRoundsCompose(t *testing.T) {
++	rng := rand.New(rand.NewSource(12))
++	var a [25]uint64
++	for i := range a {
++		a[i] = rng.Uint64()
++	}
++	full := a
++	keccakP1600(&full, 24)
++	for n := 1; n < 24; n++ {
++		b := a
++		for ir := 0; ir < 24-n; ir++ {
++			keccakRound(&b, ir)
++		}
++		state := lanesToBytes(b)
++		got := keccakFCall(t, uint32(n), state)
++		if !bytes.Equal(got, lanesToBytes(full)) {
++			t.Fatalf("n = %d: first rounds + precompile(n) != Keccak-f[1600]", n)
++		}
++	}
++}
++
++// keccakRound runs the one round with index ir, spelled out from FIPS 202 section 3.2
++// independently of keccakP1600's loop and its pi table.
++func keccakRound(a *[25]uint64, ir int) {
++	var c, d [5]uint64
++	for x := 0; x < 5; x++ {
++		c[x] = a[x] ^ a[x+5] ^ a[x+10] ^ a[x+15] ^ a[x+20]
++	}
++	for x := 0; x < 5; x++ {
++		d[x] = c[(x+4)%5] ^ (c[(x+1)%5]<<1 | c[(x+1)%5]>>63)
++	}
++	for i := 0; i < 25; i++ {
++		a[i] ^= d[i%5]
++	}
++	var b [25]uint64
++	for x := 0; x < 5; x++ {
++		for y := 0; y < 5; y++ {
++			r := uint(keccakRho[x+5*y])
++			v := a[x+5*y]
++			b[y+5*((2*x+3*y)%5)] = v<<r | v>>((64-r)%64)
++		}
++	}
++	for y := 0; y < 5; y++ {
++		for x := 0; x < 5; x++ {
++			a[x+5*y] = b[x+5*y] ^ (^b[(x+1)%5+5*y] & b[(x+2)%5+5*y])
++		}
++	}
++	a[0] ^= keccakRoundConstants[ir]
++}
++
++func lanesToBytes(a [25]uint64) []byte {
++	out := make([]byte, 200)
++	for i := 0; i < 25; i++ {
++		binary.LittleEndian.PutUint64(out[8*i:], a[i])
++	}
++	return out
++}
++
++// TestKeccakFInputUntouched checks that Run neither changes its input nor aliases it.
++func TestKeccakFInputUntouched(t *testing.T) {
++	in := make([]byte, keccakFInputLength)
++	in[3] = 24
++	for i := 4; i < len(in); i++ {
++		in[i] = byte(i)
++	}
++	orig := append([]byte{}, in...)
++	out, err := (&keccakF{}).Run(in)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(in, orig) {
++		t.Fatal("input modified")
++	}
++	out[0] ^= 0xff
++	if !bytes.Equal(in, orig) {
++		t.Fatal("output aliases input")
++	}
++}
++
++// TestKeccakFGas checks the gas formula and that malformed input prices at zero.
++func TestKeccakFGas(t *testing.T) {
++	p := &keccakF{}
++	for _, r := range []uint32{1, 12, 24} {
++		in := make([]byte, keccakFInputLength)
++		binary.BigEndian.PutUint32(in, r)
++		if got, want := p.RequiredGas(in), params.KeccakFBaseGas+uint64(r)*params.KeccakFPerRoundGas; got != want {
++			t.Errorf("rounds %d: gas %d want %d", r, got, want)
++		}
++	}
++	for _, r := range []uint32{0, 25, 0xffffffff} {
++		in := make([]byte, keccakFInputLength)
++		binary.BigEndian.PutUint32(in, r)
++		if got := p.RequiredGas(in); got != 0 {
++			t.Errorf("rounds %d: gas %d want 0", r, got)
++		}
++		if _, err := p.Run(in); err != errKeccakFInvalidRounds {
++			t.Errorf("rounds %d: err %v", r, err)
++		}
++	}
++	for _, n := range []int{0, 203, 205, 213} {
++		if got := p.RequiredGas(make([]byte, n)); got != 0 {
++			t.Errorf("len %d: gas %d want 0", n, got)
++		}
++	}
++}
++
++// TestKeccakFForkGating checks that the precompile exists only from the KeccakF block on,
++// and only on top of Cancun, both for the EVM's lookup and for the warm access list.
++func TestKeccakFForkGating(t *testing.T) {
++	cfg := *params.TestChainConfig
++	cfg.ShanghaiBlock = big.NewInt(0)
++	cfg.CancunBlock = big.NewInt(0)
++	cfg.PragueBlock = nil
++	cfg.VerkleBlock = nil
++	cfg.KeccakFBlock = big.NewInt(10)
++	if err := cfg.CheckConfigForkOrder(); err != nil {
++		t.Fatal(err)
++	}
++	has := func(addrs []common.Address) bool {
++		for _, a := range addrs {
++			if a == KeccakFAddress {
++				return true
++			}
++		}
++		return false
++	}
++	for _, tc := range []struct {
++		block int64
++		want  bool
++	}{{0, false}, {9, false}, {10, true}, {11, true}} {
++		rules := cfg.Rules(big.NewInt(tc.block), false, 0)
++		if got := has(ActivePrecompiles(rules)); got != tc.want {
++			t.Errorf("block %d: in ActivePrecompiles = %v, want %v", tc.block, got, tc.want)
++		}
++		evm := &EVM{chainRules: rules}
++		_, ok := evm.precompile(KeccakFAddress)
++		if ok != tc.want {
++			t.Errorf("block %d: evm.precompile = %v, want %v", tc.block, ok, tc.want)
++		}
++		// every Cancun precompile stays in place
++		for addr := range PrecompiledContractsCancun {
++			if _, ok := evm.precompile(addr); !ok {
++				t.Errorf("block %d: Cancun precompile %x missing", tc.block, addr)
++			}
++		}
++	}
++	if len(PrecompiledAddressesKeccakF) != len(PrecompiledAddressesCancun)+1 {
++		t.Errorf("KeccakF set has %d addresses, Cancun %d", len(PrecompiledAddressesKeccakF), len(PrecompiledAddressesCancun))
++	}
++	// the address collides with no other precompile known to this client
++	for addr := range allPrecompiles {
++		if addr == KeccakFAddress {
++			if _, ok := allPrecompiles[addr].(*keccakF); !ok {
++				t.Errorf("address %x is taken by %T", addr, allPrecompiles[addr])
++			}
++		}
++	}
++	for addr := range PrecompiledContractsBLS {
++		if addr == KeccakFAddress {
++			t.Errorf("address %x collides with a BLS precompile", addr)
++		}
++	}
++}
++
++func TestKeccakFForkOrder(t *testing.T) {
++	cfg := *params.TestChainConfig
++	cfg.ShanghaiBlock = big.NewInt(0)
++	cfg.PragueBlock = nil
++	cfg.VerkleBlock = nil
++	cfg.CancunBlock = nil
++	cfg.KeccakFBlock = big.NewInt(5)
++	if err := cfg.CheckConfigForkOrder(); err == nil {
++		t.Error("KeccakF without Cancun accepted")
++	}
++	cfg.CancunBlock = big.NewInt(6)
++	if err := cfg.CheckConfigForkOrder(); err == nil {
++		t.Error("KeccakF before Cancun accepted")
++	}
++	cfg.CancunBlock = big.NewInt(5)
++	if err := cfg.CheckConfigForkOrder(); err != nil {
++		t.Errorf("KeccakF at Cancun refused: %v", err)
++	}
++}
+diff --git a/core/vm/contracts_test.go b/core/vm/contracts_test.go
+index b95aea5a6..b61ce694c 100644
+--- a/core/vm/contracts_test.go
++++ b/core/vm/contracts_test.go
+@@ -68,6 +68,7 @@ var allPrecompiles = map[common.Address]PrecompiledContract{
+ 	common.BytesToAddress([]byte{0x0f, 0x11}): &bls12381MapG1{},
+ 	common.BytesToAddress([]byte{0x0f, 0x12}): &bls12381MapG2{},
+ 	common.BytesToAddress([]byte{0x01, 0x00}): &p256Verify{},
++	KeccakFAddress: &keccakF{},
+ }
+ 
+ // EIP-152 test vectors
+diff --git a/core/vm/evm.go b/core/vm/evm.go
+index e6d164890..d68917507 100644
+--- a/core/vm/evm.go
++++ b/core/vm/evm.go
+@@ -42,6 +42,8 @@ func (evm *EVM) precompile(addr common.Address) (PrecompiledContract, bool) {
+ 	var precompiles map[common.Address]PrecompiledContract
+ 
+ 	switch {
++	case evm.chainRules.IsKeccakF && evm.chainRules.IsCancun:
++		precompiles = PrecompiledContractsKeccakF
+ 	case evm.chainRules.IsCancun:
+ 		precompiles = PrecompiledContractsCancun
+ 	case evm.chainRules.IsBerlin:
+diff --git a/core/vm/testdata/precompiles/fail-keccakF.json b/core/vm/testdata/precompiles/fail-keccakF.json
+new file mode 100644
+index 000000000..3ab0a87ba
+--- /dev/null
++++ b/core/vm/testdata/precompiles/fail-keccakF.json
+@@ -0,0 +1,42 @@
++[
++  {
++    "Input": "",
++    "ExpectedError": "invalid input length",
++    "Name": "empty input"
++  },
++  {
++    "Input": "0000001800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid input length",
++    "Name": "203 bytes"
++  },
++  {
++    "Input": "00000018000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid input length",
++    "Name": "205 bytes"
++  },
++  {
++    "Input": "0000000c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid input length",
++    "Name": "213 bytes (the BLAKE2b F length)"
++  },
++  {
++    "Input": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid number of rounds",
++    "Name": "rounds 0"
++  },
++  {
++    "Input": "000000190000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid number of rounds",
++    "Name": "rounds 25"
++  },
++  {
++    "Input": "010000180000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid number of rounds",
++    "Name": "rounds 0x01000018 (high byte set)"
++  },
++  {
++    "Input": "ffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "ExpectedError": "invalid number of rounds",
++    "Name": "rounds 0xffffffff"
++  }
++]
+diff --git a/core/vm/testdata/precompiles/keccakF.json b/core/vm/testdata/precompiles/keccakF.json
+new file mode 100644
+index 000000000..5c49be588
+--- /dev/null
++++ b/core/vm/testdata/precompiles/keccakF.json
+@@ -0,0 +1,40 @@
++[
++  {
++    "Input": "000000180000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++    "Expected": "e7dde140798f25f18a47c033f9ccd584eea95aa61e2698d54d49806f304715bd57d05362054e288bd46f8e7f2da497ffc44746a4a0e5fe90762e19d60cda5b8c9c05191bf7a630ad64fc8fd0b75a933035d617233fa95aeb0321710d26e6a6a95f55cfdb167ca58126c84703cd31b8439f56a5111a2ff20161aed9215a63e505f270c98cf2febe641166c47b95703661cb0ed04f555a7cb8c832cf1c8ae83e8c14263aae22790c94e409c5a224f94118c26504e72635f5163ba1307fe944f67549a2ec5c7bfff1ea",
++    "Name": "Keccak-f[1600] of the zero state (XKCP KeccakF-1600-IntermediateValues.txt)",
++    "Gas": 84
++  },
++  {
++    "Input": "00000018e7dde140798f25f18a47c033f9ccd584eea95aa61e2698d54d49806f304715bd57d05362054e288bd46f8e7f2da497ffc44746a4a0e5fe90762e19d60cda5b8c9c05191bf7a630ad64fc8fd0b75a933035d617233fa95aeb0321710d26e6a6a95f55cfdb167ca58126c84703cd31b8439f56a5111a2ff20161aed9215a63e505f270c98cf2febe641166c47b95703661cb0ed04f555a7cb8c832cf1c8ae83e8c14263aae22790c94e409c5a224f94118c26504e72635f5163ba1307fe944f67549a2ec5c7bfff1ea",
++    "Expected": "3ccb6ef94d955c2d6db55770d02c336a6c6bd770128d3d0994d06955b2d9208a56f1e7e5994f9c4f38fb65daa2b957f90daf7512ae3d7785f710d8c347f2f4fa59879af7e69e1b1f25b498ee0fccfee4a168ceb9b661ce684f978fbac466eadef5b1af6e833dc433d9db1927045406e065128309f0a9f87c434717bfa64954fd404b99d833addd9774e70b5dfcd5ea483cb0b755eec8b8e3e9429e646e22a0917bddbae729310e90e8cca3fac59e2a20b63d1c4e4602345b59104ca4624e9f605cbf8f6ad26cd020",
++    "Name": "Keccak-f[1600] applied twice to the zero state (XKCP, second example)",
++    "Gas": 84
++  },
++  {
++    "Input": "00000018000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7",
++    "Expected": "fa7cd5daf5912812212976dca7e5f8b85eb775028c0fac8f354531749603ee472c968ccb6da8d417b03c44b52aa77f0e3e28316bd1b6afec0951bc08349203cc3b02e51d94da62f8089cc4f26e9db6950617ce9eb7ac23551ade78fc246e0024b2da19b0063e0b29b4d12feb2e41b8e354b6c72c41aaad31e4b7444ba9bae5219d035c958e81dc79435d3151bdc41ce4c240fde4fca03e7cea6178360d35df0d2af32cf3a30bca92ddcc77c5026789a3dea9bcdae5c2c76f59410ff65684a10f16ae0fe3d4810807",
++    "Name": "Keccak-f[1600] of bytes 0..199",
++    "Gas": 84
++  },
++  {
++    "Input": "0000000c1f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000000",
++    "Expected": "1e415f1c5983aff2169217277d17bb538cd945a397ddec541f1ce41af2c1b74c3e8ccae2a4dae56c84a04c2385c03c15e8193bdf58737363321691c05462c8dfdbdf137ce385dc51640ac13897b9078b56b752345f19ee63011fb016abd57cf2a5ca9bf410aee71044042719e1c3ebea94c398909bd8ec9b443e62b0cc0fd7c6b79519f0c470ebd12a0a423e74e845baf888e5d635b534049fe87b2528159ac3b5b69ad78425efe17cb9875469f9e06966b631508bcd62cec8462f76d268f8d8b5b956d623e8ef5f",
++    "Name": "Keccak-p[1600,12] of the padded empty TurboSHAKE128 block (D=1F; first 32 bytes = RFC 9861 vector)",
++    "Gas": 48
++  },
++  {
++    "Input": "0000000c000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7",
++    "Expected": "f4eaed43dc81909f5e96dc7d9659986e5ac8142009d0fe6172b4dfd56d0fee1b94432f44c97ca32e7d87fe8271f8d6540b4bd6dea08a6c59f8ecc5ab20d4522bd841350464ae68a676cff2dce4f67a57ba25d0cc57dbcbdd7c295858d751e3d66751a761b3b17b5dbf8e8779f9f09c1cc17688b3a33f4d11020001d21052409c0681489199dea9a7d3f8b8e6be1ad1741490d984db95d5acc900d0293edb14a5c805cd6c1dc18e2b457ed791c2ec94661e442480c1773f8d74f994744de702212894129b7044178f",
++    "Name": "Keccak-p[1600,12] of bytes 0..199",
++    "Gas": 48,
++    "NoBenchmark": true
++  },
++  {
++    "Input": "00000001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7",
++    "Expected": "4852c476c81a0cfe6acaaa8beb0b2b4a90a07282d3e330c09d5f1ddc945414d7c260c567c062c7652a4a4a8aaaca8a4a09f948b8c87889390595a43444d4e474fe5e7f1f7f5f7e9e8828c82809a9c9a9b4bdb5bca4ada5acd950d255d352d05f15112d3925291d01cfc5dbd1c7cdc3c9f2f9c1c8c0cbf3facbeb9bdbababfb9b29305f668d94fbc258606e7078444a50efdcc9f2e3d0c5fe4e480a644640422c1c9a1b991a98199f111b1f15111f1f11353a2320111e171445514d4955415d59e2ebf3ffc6cdd5db",
++    "Name": "Keccak-p[1600,1] of bytes 0..199 (round index 23 only)",
++    "Gas": 15,
++    "NoBenchmark": true
++  }
++]
+diff --git a/params/config.go b/params/config.go
+index 7e50a9c89..b9d715ee7 100644
+--- a/params/config.go
++++ b/params/config.go
+@@ -568,6 +568,10 @@ type ChainConfig struct {
+ 	PragueBlock   *big.Int `json:"pragueBlock,omitempty"`   // Prague switch Block (nil = no fork, 0 = already on prague)
+ 	VerkleBlock   *big.Int `json:"verkleBlock,omitempty"`   // Verkle switch Block (nil = no fork, 0 = already on verkle)
+ 
++	// KeccakFBlock activates the Keccak-p[1600, n_r] permutation precompile (nil = no fork,
++	// 0 = already active). It is independent of the Ethereum forks after Cancun and needs Cancun.
++	KeccakFBlock *big.Int `json:"keccakFBlock,omitempty"`
++
+ 	// TerminalTotalDifficulty is the amount of total difficulty reached by
+ 	// the network that triggers the consensus upgrade.
+ 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
+@@ -807,6 +811,9 @@ func (c *ChainConfig) Description() string {
+ 	if c.VerkleBlock != nil {
+ 		banner += fmt.Sprintf(" - Verkle:                      @%-10v\n", *c.VerkleBlock)
+ 	}
++	if c.KeccakFBlock != nil {
++		banner += fmt.Sprintf(" - KeccakF:                     #%-8v\n", c.KeccakFBlock)
++	}
+ 	return banner
+ }
+ 
+@@ -906,6 +913,11 @@ func (c *ChainConfig) IsPrague(num *big.Int) bool {
+ 	return isBlockForked(c.PragueBlock, num)
+ }
+ 
++// IsKeccakF returns whether num is either equal to the KeccakF fork block or greater.
++func (c *ChainConfig) IsKeccakF(num *big.Int) bool {
++	return isBlockForked(c.KeccakFBlock, num)
++}
++
+ // IsVerkle returns whether num is either equal to the Verkle fork time or greater.
+ func (c *ChainConfig) IsVerkle(num *big.Int) bool {
+ 	return c.IsLondon(num) && isBlockForked(c.VerkleBlock, num)
+@@ -1005,6 +1017,18 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
+ 		}
+ 	}
+ 
++	// KeccakF is not in the Ethereum fork sequence: it only needs Cancun, at or before it.
++	if c.KeccakFBlock != nil {
++		if c.CancunBlock == nil {
++			return fmt.Errorf("unsupported fork ordering: cancunBlock not enabled, but keccakFBlock enabled at block %v",
++				c.KeccakFBlock)
++		}
++		if c.CancunBlock.Cmp(c.KeccakFBlock) > 0 {
++			return fmt.Errorf("unsupported fork ordering: cancunBlock enabled at block %v, but keccakFBlock enabled at block %v",
++				c.CancunBlock, c.KeccakFBlock)
++		}
++	}
++
+ 	return nil
+ }
+ 
+@@ -1095,6 +1119,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int,
+ 	if isForkBlockIncompatible(c.VerkleBlock, newcfg.VerkleBlock, headNumber) {
+ 		return newBlockCompatError("Verkle fork timestamp", c.VerkleBlock, newcfg.VerkleBlock)
+ 	}
++	if isForkBlockIncompatible(c.KeccakFBlock, newcfg.KeccakFBlock, headNumber) {
++		return newBlockCompatError("KeccakF fork block", c.KeccakFBlock, newcfg.KeccakFBlock)
++	}
+ 	return nil
+ }
+ 
+@@ -1200,6 +1227,7 @@ type Rules struct {
+ 	IsBerlin, IsLondon                                      bool
+ 	IsMerge, IsShanghai, IsCancun, IsPrague                 bool
+ 	IsVerkle                                                bool
++	IsKeccakF                                               bool
+ }
+ 
+ // Rules ensures c's ChainID is not nil.
+@@ -1225,5 +1253,6 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules
+ 		IsShanghai:       c.IsShanghai(num),
+ 		IsCancun:         c.IsCancun(num),
+ 		IsPrague:         c.IsPrague(num),
++		IsKeccakF:        c.IsKeccakF(num),
+ 	}
+ }
+diff --git a/params/protocol_params.go b/params/protocol_params.go
+index 0f8c16a66..e4f99930b 100644
+--- a/params/protocol_params.go
++++ b/params/protocol_params.go
+@@ -166,6 +166,9 @@ const (
+ 
+ 	P256VerifyGas uint64 = 3450 // secp256r1 elliptic curve signature verifier gas price
+ 
++	KeccakFBaseGas     uint64 = 12 // Base gas price for the Keccak-p[1600, n_r] permutation precompile
++	KeccakFPerRoundGas uint64 = 3  // Per-round gas price for the Keccak-p[1600, n_r] permutation precompile
++
+ 	// The Refund Quotient is the cap on how much of the used gas can be refunded. Before EIP-3529,
+ 	// up to half the consumed gas could be refunded. Redefined as 1/5th in EIP-3529
+ 	RefundQuotient        uint64 = 2

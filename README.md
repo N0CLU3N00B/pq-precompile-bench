@@ -1,0 +1,153 @@
+<!--
+SPDX-FileCopyrightText: 2026 Alex (Stoney)
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# slhdsa-bench-pack
+
+A self-contained benchmark that prices post-quantum signature precompiles by time, on CPUs with and
+without SHA-NI, including invalid SLH-DSA signatures ground towards the worst-case hash count.
+
+It times, as plain function calls on one pinned core (no node, no EVM around them):
+
+| What | Code | Current price (32-byte message) |
+|---|---|---|
+| ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 | 3,000 |
+| ML-DSA-65 verify `0x0113` | bor + cloudflare/circl v1.6.3 | 17,000 + 6/word = 17,006 |
+| SLH-DSA-SHA2-128s verify `0x0115` | bor + cloudflare/circl v1.6.3 | 41,000 + 12/word = 41,012 |
+| SLH-DSA-SHAKE-128s verify (no precompile) | circl v1.6.3, the same call as `0x0115` | - |
+| SLH-DSA-SHA2-128s and SHAKE-128s verify | RustCrypto `slh-dsa` 0.2.0 (reference) | - |
+| Keccak-p[1600, 24] and [1600, 12] `0x0102` | bor (this project's patch) | 12 + 3 x rounds = 84, 48 |
+
+The ML-DSA-65 and SLH-DSA prices are those of Polygon's draft pull request
+[0xPolygon/bor#2516](https://github.com/0xPolygon/bor/pull/2516), ported unchanged to Shibarium's
+bor (see [third_party/PROVENANCE.md](third_party/PROVENANCE.md)).
+
+## Method
+
+Implied gas follows andreolf's post "What should native SLH-DSA verification cost?"
+(ethresear.ch, thread 26443, 2026-12-15):
+
+    implied gas = 3000 x t(verify) / t(ECRECOVER)
+
+with both times measured on the same machine in the same run. Here t(ECRECOVER) is the median of
+bor's ECRECOVER precompile `Run` (libsecp256k1 through cgo, as bor uses it; the raw
+`secp256k1.RecoverPubkey` call is recorded too). Every signature precompile is timed the same way,
+as its `Run` on the input `pk || sig || msg`, so parsing is included. Each timed sample is one call
+(Keccak-f: a batch of 1,000 calls); the vectors of a parameter set are interleaved sample by sample,
+so slow drift hits all of them alike. A run has three passes that alternate Go and Rust, with
+ECRECOVER at the start and end of every Go pass.
+
+`scripts/evaluate.py` reports per implementation and parameter set:
+
+- **median**: the median of all calls on honest vectors;
+- **worst measured**: the largest per-vector median over all vectors (for SLH-DSA the ground
+  invalid ones), with its hash-call count;
+- **ceiling (extrapolated)**: a least-squares line `t = a + b x calls` through the per-vector
+  medians, evaluated at the ceiling hash count (no signature reaches the ceiling; see below).
+
+### Hash calls and the ceiling
+
+SLH-DSA verification makes a fixed number of hash calls apart from the WOTS+ chains: H_msg, the FORS
+part (14 x 13 + 1 = 183) and per hypertree layer one T_len and nine authentication-path H calls
+(7 x 10 = 70). Layer j adds `ChainSteps(m_j)` F calls, where m_j is the 16-byte message that layer
+signs: `C + 45 - digitsum(C)` with the checksum `C = sum(15 - nibble)` over its 32 nibbles. The
+maximum is 510 (all nibbles zero, C = 480 = 0x1E0), so the ceiling is
+2 + 183 + 70 + 7 x 510 = **3,825** calls for SHA2-128s, counting H_msg as 2 (SHA-256 of the
+message, then MGF1) as in the thread, and 3,824 for SHAKE-128s (H_msg is one SHAKE256 call). A
+random message gives 262.5 steps per layer on average, 2,092.5 calls in all (SHA2). Because a hex
+digit sum is congruent to its value modulo 15, every layer's step count is a multiple of 15.
+
+`gobench/slh` is an independent counting verifier for the two 128s sets. It accepts every honest
+vector that circl accepts and reports the per-layer steps of every vector; the vector file records
+them, with the number of SHA-256 compressions (circl hashes each call from scratch, without a cached
+seed block) or Keccak-f permutations.
+
+### Grinding invalid signatures (how, and how far)
+
+The verifier walks all seven layers before it compares the last root with the public key, so an
+invalid signature costs as much as a valid one with the same layer messages, and every layer message
+is a function of signature bytes an attacker picks freely:
+
+- m_0 (the FORS public key) depends on the top authentication node of the last FORS tree:
+  one attempt costs 1 H + 1 T_k;
+- m_{j+1} (the root that layer j computes) depends on the top authentication node of layer j's
+  XMSS path: one attempt costs 1 H.
+
+`gobench/slh/grind.go` grinds the layers one after another: it fixes m_j, computes layer j's chains
+and the node below the top, then tries 2^30 candidate top nodes and keeps the one whose root gives
+the most chain steps for layer j+1 (ties to the smallest candidate, so the result does not depend on
+the number of workers). All bytes come from SHAKE256 of a fixed label, so `scripts/make-vectors.sh`
+regenerates the same vectors on any machine. The ceiling itself needs all 32 nibbles of a layer
+message zero, a 2^-128 event per attempt; the budget shows how far an attacker with modest means gets.
+
+RESULTS-GRIND
+
+## Results
+
+RESULTS-TABLES
+
+## Limits
+
+- Library calls, not a node: no EVM, no gas metering, no block context, no state access; per-call
+  overhead of a real `CALL` to a precompile is not included, and the same holds for ECRECOVER, so it
+  cancels in the ratio only to the extent it is equal.
+- Go's garbage collector runs normally (the precompiles allocate as they do in a node), which adds
+  some spread; medians are used for that reason.
+- "Worst measured" is the slowest vector of this set, not a proven maximum. The ceiling column is a
+  linear extrapolation from the measured vectors to a hash count no signature reaches.
+- Hash calls are counted in the thread's convention (H_msg = 2 for SHA2). Time does not follow
+  calls exactly: T_len (560 bytes) costs more than F; the fit absorbs this into its constant.
+- The no-SHA-NI numbers on a SHA-NI machine (`--emulate-no-sha-ni`) switch Go's SHA-256 to its AVX2
+  path (`GODEBUG=cpu.sha=off`) and Rust's sha2 to its portable backend (a separate binary built with
+  `--cfg sha2_backend="soft"`); this is the code a CPU without SHA-NI runs, on a different
+  microarchitecture. Only a run on such a CPU measures that CPU.
+- One message length (32 bytes), pure mode, empty context; no pre-hash variants. Signature and
+  calldata costs are not priced.
+- On hybrid CPUs (P- and E-cores) the result depends on the pinned core; `run.sh` records its type.
+
+## Reproduce
+
+Requirements to build: Linux x86-64, Go 1.22.12, Rust 1.99.1, gcc and a static glibc (Ubuntu 24.04:
+`gcc`, `libc6-dev`). Network is needed only once, for nothing but the toolchains: Go modules and Rust
+crates are vendored.
+
+    scripts/build.sh                 # bin/pqbench, bin/vecgen, bin/slhbench, bin/slhbench-soft-sha2, bin/SHA256SUMS
+    scripts/check-binaries.sh        # static, baseline x86-64; SHA-NI/AVX-512 code only behind CPUID checks
+    QEMU=/path/to/qemu-x86_64 scripts/check-binaries.sh   # also runs everything under -cpu Haswell
+    scripts/make-vectors.sh          # optional: regenerates vectors/pq-vectors.txt (about an hour on 20 threads)
+    bash run.sh                      # one result file in results/
+    python3 scripts/evaluate.py results/<file>
+
+`scripts/build.sh` builds the published binaries bit for bit with the toolchain versions it names
+(`bin/SHA256SUMS`). `scripts/make-bundle.sh` packs the run-time bundle (binaries, vectors, `run.sh`,
+evaluation) for a machine without network or installation, such as a live USB system.
+
+`cd gobench && go test ./slh/` checks the counting verifier against circl and the grinder against the
+verifier.
+
+## Layout
+
+| Path | Content | Licence |
+|---|---|---|
+| `gobench/` | Go harness: `cmd/pqbench` (timing), `cmd/vecgen` (vectors), `slh/` (counting verifier, grinder), `vendor/` | Apache-2.0; vendor: each module's own |
+| `rustbench/` | Rust harness for RustCrypto `slh-dsa`, `vendor/` | Apache-2.0; vendor: each crate's own |
+| `run.sh`, `scripts/` | start script, build, checks, vectors, evaluation, bundle | Apache-2.0 |
+| `vectors/` | the benchmark vectors and the grinder's log | Apache-2.0 |
+| `results/` | raw result files of the runs (xz) | Apache-2.0 |
+| `third_party/bor/` | bor `v1.3.9-bone` with three precompile patches, full source | LGPL-3.0-or-later (upstream files keep theirs) |
+| `third_party/bor-patches/` | the three patches as `git format-patch` files | LGPL-3.0-or-later |
+| `third_party/licenses/` | licence files of the Go and Rust standard libraries, glibc, libgcc | as stated in each |
+
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for every component of the binaries, and the
+obligation that a binary release has for the statically linked glibc. `reuse lint` (REUSE 3.3) passes
+for all files of this project; it reports two findings inside unmodified third-party files (bor test
+files that embed Solidity sources with the deprecated identifier `GPL-3.0`; a CI script of the
+vendored `zerocopy` crate with SPDX-like strings in shell quoting).
+
+## Licence
+
+The harness, scripts, documentation, vectors and results are licensed under the Apache License 2.0
+(`LICENSE`). `third_party/bor/` and `third_party/bor-patches/` are licensed under the GNU Lesser
+General Public License v3.0 or later (`LICENSES/LGPL-3.0-or-later.txt`; the GPL v3 text it refers to
+is `third_party/bor/COPYING`).

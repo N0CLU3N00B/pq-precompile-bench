@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Alex (Stoney)
+# SPDX-License-Identifier: Apache-2.0
+
+# Build from the vendored crates (cargo vendor --locked --versioned-dirs vendor),
+# without network.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

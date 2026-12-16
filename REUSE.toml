@@ -1,0 +1,84 @@
+version = 1
+SPDX-PackageName = "slhdsa-bench-pack"
+SPDX-PackageComment = "Benchmark of post-quantum signature precompiles; own files Apache-2.0, third_party/bor LGPL-3.0-or-later"
+
+# Own data files that cannot carry a header.
+[[annotations]]
+path = ["vectors/**", "results/**", "rustbench/Cargo.lock", "gobench/go.sum"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alex (Stoney)"
+SPDX-License-Identifier = "Apache-2.0"
+
+# bor: go-ethereum's licence (library LGPL-3.0-or-later). Files with their own
+# header (cmd/: GPL-3.0-or-later; bundled code such as libsecp256k1: MIT)
+# keep it.
+[[annotations]]
+path = ["third_party/bor/**", "third_party/bor-patches/**", "gobench/vendor/github.com/ethereum/go-ethereum/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The go-ethereum Authors, the bor authors, and the authors of the patches in third_party/bor-patches"
+SPDX-License-Identifier = "LGPL-3.0-or-later"
+
+# Vendored modules and crates: each carries its own licence file in its
+# directory (see THIRD-PARTY-NOTICES.md); these entries name them.
+[[annotations]]
+path = ["gobench/vendor/modules.txt"]
+SPDX-FileCopyrightText = "2026 Alex (Stoney)"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["gobench/vendor/github.com/cloudflare/circl/**", "gobench/vendor/golang.org/x/**", "gobench/vendor/github.com/bits-and-blooms/**", "gobench/vendor/github.com/holiman/**", "gobench/vendor/github.com/mmcloughlin/**", "gobench/vendor/github.com/shirou/**", "gobench/vendor/github.com/tklauser/go-sysconf/**", "gobench/vendor/rsc.io/**", "gobench/vendor/github.com/go-ole/**", "gobench/vendor/github.com/yusufpapurcu/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["gobench/vendor/github.com/BurntSushi/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["gobench/vendor/github.com/consensys/**", "gobench/vendor/github.com/crate-crypto/**", "gobench/vendor/github.com/tklauser/numcpus/**", "gobench/vendor/github.com/ethereum/c-kzg-4844/**", "gobench/vendor/github.com/supranational/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["gobench/vendor/github.com/hashicorp/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
+SPDX-License-Identifier = "MPL-2.0"
+
+# Vendored by go mod vendor for bor's non-cgo build only (not linked into the
+# cgo binaries); their modules' LICENSE files are not part of the vendored packages.
+[[annotations]]
+path = ["gobench/vendor/github.com/btcsuite/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The btcsuite developers; The Decred developers"
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = ["gobench/vendor/github.com/decred/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The Decred developers"
+SPDX-License-Identifier = "ISC"
+
+# A CI script of zerocopy that holds SPDX-like strings inside shell quoting.
+[[annotations]]
+path = ["rustbench/vendor/zerocopy-0.8.66/ci/check_packaging.sh"]
+precedence = "override"
+SPDX-FileCopyrightText = "The Fuchsia Authors"
+SPDX-License-Identifier = "BSD-2-Clause OR Apache-2.0 OR MIT"
+
+[[annotations]]
+path = ["rustbench/vendor/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of each vendored crate (see its licence files)"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Licence files of the toolchains' runtime libraries.
+[[annotations]]
+path = ["third_party/licenses/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "The respective authors (see each file)"
+SPDX-License-Identifier = "LicenseRef-licence-texts"

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Alex (Stoney)
+# SPDX-License-Identifier: Apache-2.0
+
+# Build outputs: scripts/build.sh writes bin/ (published as release assets with
+# bin/SHA256SUMS, never committed) and build/ (cargo target dirs).
+/bin/
+/build/
+/dist/
+# Session notes
+/TASKS-*.md

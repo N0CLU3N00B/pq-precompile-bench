@@ -1,0 +1,41 @@
+slh-sha2-128s honest 00: 2250 calls
+slh-sha2-128s honest 01: 2250 calls
+slh-sha2-128s honest 02: 2205 calls
+slh-sha2-128s honest 03: 2235 calls
+slh-sha2-128s honest 04: 2175 calls
+slh-sha2-128s honest 05: 2250 calls
+slh-sha2-128s honest 06: 2055 calls
+slh-sha2-128s honest 07: 2025 calls
+slh-sha2-128s honest 08: 2100 calls
+slh-sha2-128s honest 09: 2220 calls
+slh-sha2-128s honest 10: 2055 calls
+slh-sha2-128s honest 11: 2100 calls
+slh-sha2-128s honest 12: 2055 calls
+slh-sha2-128s honest 13: 2175 calls
+slh-sha2-128s honest 14: 2025 calls
+slh-sha2-128s honest 15: 2070 calls
+slh-sha2-128s ground 00: 3195 calls (steps [420 420 420 420 420 420 420]) in 2m56s
+slh-sha2-128s ground 01: 3195 calls (steps [420 420 420 420 420 420 420]) in 2m52s
+slh-sha2-128s ground 02: 3195 calls (steps [420 420 420 420 420 420 420]) in 2m49s
+slh-sha2-128s ground 03: 3195 calls (steps [420 420 420 420 420 420 420]) in 2m50s
+slh-shake-128s honest 00: 2159 calls
+slh-shake-128s honest 01: 2099 calls
+slh-shake-128s honest 02: 2189 calls
+slh-shake-128s honest 03: 2114 calls
+slh-shake-128s honest 04: 2234 calls
+slh-shake-128s honest 05: 2099 calls
+slh-shake-128s honest 06: 2219 calls
+slh-shake-128s honest 07: 2039 calls
+slh-shake-128s honest 08: 2069 calls
+slh-shake-128s honest 09: 2084 calls
+slh-shake-128s honest 10: 2069 calls
+slh-shake-128s honest 11: 2339 calls
+slh-shake-128s honest 12: 2084 calls
+slh-shake-128s honest 13: 2129 calls
+slh-shake-128s honest 14: 2204 calls
+slh-shake-128s honest 15: 2219 calls
+slh-shake-128s ground 00: 3194 calls (steps [420 420 420 420 420 420 420]) in 9m49s
+slh-shake-128s ground 01: 3194 calls (steps [420 420 420 420 420 420 420]) in 9m21s
+slh-shake-128s ground 02: 3209 calls (steps [420 420 435 420 420 420 420]) in 9m6s
+slh-shake-128s ground 03: 3194 calls (steps [420 420 420 420 420 420 420]) in 8m59s
+vecgen: 60 vectors
