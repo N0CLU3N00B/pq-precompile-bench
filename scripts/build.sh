@@ -38,7 +38,9 @@ export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CF
 for cmd in pqbench vecgen; do
   # netgo,osusergo: Go's own resolver and user lookup (bor pulls in package
   # net; the bench never resolves names), so no glibc NSS code is linked.
-  (cd "$root/gobench" && go build -trimpath -tags netgo,osusergo \
+  # -buildvcs=false: no git revision in the binary, so the bytes depend on the
+  # source only, not on whether it is a clean checkout, a dirty one or a tarball.
+  (cd "$root/gobench" && go build -trimpath -buildvcs=false -tags netgo,osusergo \
     -ldflags '-w -buildid= -linkmode external -extldflags "-static"' \
     -o "$out/$cmd" "./cmd/$cmd")
 done

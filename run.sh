@@ -105,6 +105,7 @@ fi
   echo "H smt_active $(rd /sys/devices/system/cpu/smt/active)"
   echo "H bundle_sha256 $(cd "$bin" && sha256sum -c SHA256SUMS --quiet >/dev/null 2>&1 && echo ok || echo MISMATCH)"
   echo "H vectors_sha256 $(sha256sum "$vec" | cut -d' ' -f1)"
+  for b in pqbench "$rustbin"; do echo "H binary_sha256 $b $(sha256sum "$bin/$b" | cut -d' ' -f1)"; done
   state before
   lscpu | sed 's/^/L /'
 } > "$out"
