@@ -81,11 +81,78 @@ the number of workers). All bytes come from SHAKE256 of a fixed label, so `scrip
 regenerates the same vectors on any machine. The ceiling itself needs all 32 nibbles of a layer
 message zero, a 2^-128 event per attempt; the budget shows how far an attacker with modest means gets.
 
-RESULTS-GRIND
+How far it got (`vectors/vecgen.log`; 4 signatures per set, each on its own key):
+
+| Attempts per layer message | Steps per layer reached | Calls (SHA2-128s) | Share of the ceiling |
+|---|---|---|---|
+| none (16 honest vectors per set) | 195 to 360 | 2,025 to 2,250 (median 2,137.5) | 53 to 59 % |
+| 2^16 (smoke test) | 375 to 390 | 2,895 | 76 % |
+| 2^24 (the thread's upper estimate) | 405 | 3,090 | 81 % |
+| **2^30 (published vectors)** | **420 on all 7 layers** | **3,195** (SHAKE: 3,194, 3,194, 3,194, 3,209) | **84 %** |
+| 2^128 per layer | 510 | 3,825 | 100 % |
+
+At 2^30 a SHA2 signature took about 2 min 50 s and a SHAKE signature about 9 min on 20 hardware
+threads of an i7-12700H. Each further 2^6 attempts buys about one more step of 15 per layer, so
+the ceiling is out of reach by grinding, and 3,195 calls (1.53 times the random-digest expectation
+of 2,092.5) is what a modest attacker gets. The ceiling column of the results extrapolates the rest
+of the way.
 
 ## Results
 
-RESULTS-TABLES
+Raw result files: `results/*.txt.xz`; the tables below are `python3 scripts/evaluate.py results/*.xz`.
+Implied gas rounded to 100. All prices for a 32-byte message.
+
+### Intel Core i7-12700H (Alder Lake laptop, P-core, SHA-NI, no AVX-512), 2026-12-16
+
+t(ECRECOVER) = 41.0 µs (all three passes 41.0 to 41.1 µs), so 1 µs = 73.1 gas.
+
+| Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
+|---|---:|---|---:|---:|---:|---:|
+| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 15,300 | 22,400 (3,195) | 26,700 | 0.65 |
+| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 8,700 | 12,700 (3,195) | 15,100 | 0.37 |
+| SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 46,700 | 69,000 (3,209) | 81,800 | - |
+| SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 38,300 | 56,800 (3,209) | 67,500 | - |
+| ML-DSA-65 `0x0113` | 17,006 | bor + circl | 4,700 | 4,700 | - | 0.28 (worst) |
+| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 53.6 | - | - | 0.64 |
+| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 28.8 | - | - | 0.60 |
+
+### The same core with the non-SHA-NI code paths (`run.sh --emulate-no-sha-ni`)
+
+t(ECRECOVER) = 41.0 µs, 1 µs = 73.2 gas. Only the SHA-256 code changes; SHAKE, ML-DSA and Keccak-f
+agree with the table above within 1 %.
+
+| Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
+|---|---:|---|---:|---:|---:|---:|
+| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 39,900 | 58,200 (3,195) | 69,400 | **1.69** |
+| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 26,100 | 37,800 (3,195) | 45,100 | 1.10 |
+
+### Intel Core i7-4790K (Haswell, no SHA-NI)
+
+Not yet run. This is the machine the bundle was made for (`run.sh` from a live USB system).
+
+### Observations
+
+- Verification time is linear in the hash-call count for all four SLH-DSA implementations: a line
+  through the 20 vectors per set (honest and ground) misses none by more than 0.5 %. This is the
+  assumption the thread made for its worst-case scaling; here it is measured up to 3,209 calls.
+- With SHA-NI, `0x0115` at 41,012 gas covers even the extrapolated ceiling (26,700). Without SHA-NI
+  code paths, honest signatures already cost about the price (39,900), ground invalid ones 1.42 times
+  it (58,200), and the ceiling 1.69 times (69,400). The price is too low for a CPU without SHA-NI
+  unless the client's library is faster than circl v1.6.3.
+- circl's SHA2-128s verification takes 1.75 times as long as RustCrypto's with SHA-NI and 1.53 times
+  without it. circl hashes every call from scratch (two SHA-256 compressions for each F, the first
+  being the same padded public seed every time); RustCrypto reuses that first block.
+- SHAKE-128s does not depend on SHA-NI and costs 46,700 (circl) and 38,300 (RustCrypto) gas at the
+  median, 69,000 and 56,800 on the ground vectors.
+- ML-DSA-65 takes about 4,700 gas worth of time against a price of 17,006; invalid signatures cost
+  the same as valid ones.
+- Laptop caveat: the core-throttle counter rose during both runs (thermal events, about 6,000 per
+  run); ECRECOVER stayed at 41.0 to 41.1 µs in every pass. An earlier pair of runs with binaries that
+  differed only in their embedded VCS stamp gave the same figures within 2 %.
+- Compared with the thread's figures for RustCrypto (SHA2-128s median, gas): 10,800 (Apple M5 Max),
+  14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI); this laptop gives 8,700 with SHA-NI and
+  26,100 with the portable SHA-256 code. Emulation on a modern core is no substitute for an old one;
+  the Haswell run will show where a real CPU without SHA-NI lands.
 
 ## Limits
 
@@ -101,7 +168,9 @@ RESULTS-TABLES
 - The no-SHA-NI numbers on a SHA-NI machine (`--emulate-no-sha-ni`) switch Go's SHA-256 to its AVX2
   path (`GODEBUG=cpu.sha=off`) and Rust's sha2 to its portable backend (a separate binary built with
   `--cfg sha2_backend="soft"`); this is the code a CPU without SHA-NI runs, on a different
-  microarchitecture. Only a run on such a CPU measures that CPU.
+  microarchitecture. Only a run on such a CPU measures that CPU. golang.org/x/sys/cpu does not know
+  the GODEBUG switch and prints `unknown cpu feature "sha"` to stderr; the Go runtime's
+  `crypto/sha256`, which circl uses, honours it (its SHA2 times rise 2.6-fold).
 - One message length (32 bytes), pure mode, empty context; no pre-hash variants. Signature and
   calldata costs are not priced.
 - On hybrid CPUs (P- and E-cores) the result depends on the pinned core; `run.sh` records its type.
