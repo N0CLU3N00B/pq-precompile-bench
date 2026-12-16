@@ -30,7 +30,8 @@ status=0
 #   Go crypto/sha256.block: SHA-NI branch taken only if useSHA (cpu.X86.HasSHA);
 #   Rust sha2 x86_sha::compress: called only if cpufeatures reports "sha";
 #   Rust keccak p1600_avx512*: called only if cpufeatures reports avx512f+avx512vl;
-#   glibc's *_evex / *_avx512 string functions: chosen by glibc's IFUNC resolvers.
+#   glibc's *_evex / *_avx512 string functions: chosen by glibc's IFUNC resolvers
+#   (only in a glibc build; scripts/build.sh links musl, which has none).
 allow_sha='^(crypto/sha256\.block(\.abi0)?|sha2(\[[0-9a-f]+\])?::sha256::x86_sha::.*)$'
 allow_avx512='^(__[a-z0-9_]+_(evex|avx512)[a-z0-9_]*|keccak(\[[0-9a-f]+\])?::backends::x86::.*avx512.*)$'
 

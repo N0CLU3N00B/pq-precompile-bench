@@ -11,11 +11,15 @@
 # but give other bytes):
 #   Go 1.22.12 linux/amd64 (go1.22.12.linux-amd64.tar.gz, SHA-256
 #     4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43)
-#   Rust 1.99.1 x86_64-unknown-linux-gnu
-#   gcc 13.3.0 and glibc 2.39 static (Ubuntu 24.04: gcc 13.3.0-6ubuntu2~24.04.1, libc6-dev 2.39-0ubuntu8.13)
-# Network: only for the crates of Cargo.lock (fetched once); Go is vendored.
+#   Rust 1.99.1 with the target x86_64-unknown-linux-musl (rustup target add
+#     x86_64-unknown-linux-musl), which links the musl C library shipped with it
+#   gcc 13.3.0 (Ubuntu 24.04: 13.3.0-6ubuntu2~24.04.1) with musl 1.2.4 through
+#     musl-gcc (Ubuntu 24.04: apt install musl-tools; musl, musl-dev, musl-tools 1.2.4-2)
+# Both C libraries are musl (MIT), linked statically; no glibc code is in the binaries.
+# Network: none; Go modules and Rust crates are vendored.
 #
 # Usage: scripts/build.sh [output dir, default bin]
+#   MUSL_GCC=<path>   the musl-gcc wrapper to use (default: musl-gcc on PATH)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,14 +34,17 @@ have_rust=$(rustc --version | awk '{print $2}')
 [ "$have_go" = "$want_go" ] || echo "build.sh: warning: $have_go, the published binaries used $want_go" >&2
 [ "$have_rust" = "$want_rust" ] || echo "build.sh: warning: rustc $have_rust, the published binaries used $want_rust" >&2
 
-# Go: cgo for libsecp256k1 (as bor builds it), linked statically against glibc.
-# -trimpath and no C debug info keep local paths out of the binary.
-# Go sources come from gobench/vendor (go mod vendor; bor's packages from
-# third_party/bor), so the Go part builds without network.
-export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CFLAGS=-O2 GOFLAGS=-mod=vendor
+musl_gcc=${MUSL_GCC:-musl-gcc}
+command -v "$musl_gcc" >/dev/null || { echo "build.sh: $musl_gcc not found (Ubuntu: apt install musl-tools, or set MUSL_GCC)" >&2; exit 1; }
+
+# Go: cgo for libsecp256k1 (as bor builds it), compiled and linked statically
+# against musl through musl-gcc. -trimpath and no C debug info keep local paths
+# out of the binary. Go sources come from gobench/vendor (go mod vendor; bor's
+# packages from third_party/bor), so the Go part builds without network.
+export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CFLAGS=-O2 GOFLAGS=-mod=vendor CC="$musl_gcc"
 for cmd in pqbench vecgen; do
   # netgo,osusergo: Go's own resolver and user lookup (bor pulls in package
-  # net; the bench never resolves names), so no glibc NSS code is linked.
+  # net; the bench never resolves names), so no libc name-service code is used.
   # -buildvcs=false: no git revision in the binary, so the bytes depend on the
   # source only, not on whether it is a clean checkout, a dirty one or a tarball.
   (cd "$root/gobench" && go build -trimpath -buildvcs=false -tags netgo,osusergo \
@@ -45,16 +52,17 @@ for cmd in pqbench vecgen; do
     -o "$out/$cmd" "./cmd/$cmd")
 done
 
-# Rust: static glibc, baseline target. Paths of the crate sources and of this
-# checkout are remapped so that panic locations carry no local path.
+# Rust: the musl target (static, self-contained), baseline x86-64. Paths of the
+# crate sources and of this checkout are remapped so that panic locations carry
+# no local path.
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 remap="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$root=/src"
 build_rust() { # <name> <extra rustflags>
   (cd "$root/rustbench" && \
     CARGO_TARGET_DIR="$root/build/rust-$1" \
     RUSTFLAGS="-C target-feature=+crt-static $remap $2" \
-    cargo build --release --locked --target x86_64-unknown-linux-gnu)
-  cp "$root/build/rust-$1/x86_64-unknown-linux-gnu/release/slhbench" "$out/$1"
+    cargo build --release --locked --target x86_64-unknown-linux-musl)
+  cp "$root/build/rust-$1/x86_64-unknown-linux-musl/release/slhbench" "$out/$1"
 }
 build_rust slhbench ""
 # sha2's portable backend: the SHA-256 code a CPU without SHA-NI runs, for

@@ -182,8 +182,9 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
 
 ## Reproduce
 
-Requirements to build: Linux x86-64, Go 1.22.12, Rust 1.99.1, gcc and a static glibc (Ubuntu 24.04:
-`gcc`, `libc6-dev`). Network is needed only once, for nothing but the toolchains: Go modules and Rust
+Requirements to build: Linux x86-64, Go 1.22.12, Rust 1.99.1 with the target
+`x86_64-unknown-linux-musl`, gcc and musl-gcc (Ubuntu 24.04: `gcc`, `musl-tools`). The binaries
+link musl statically, not glibc. Network is needed only for the toolchains: Go modules and Rust
 crates are vendored.
 
     scripts/build.sh                 # bin/pqbench, bin/vecgen, bin/slhbench, bin/slhbench-soft-sha2, bin/SHA256SUMS
@@ -211,10 +212,10 @@ verifier.
 | `results/` | raw result files of the runs (xz) | Apache-2.0 |
 | `third_party/bor/` | bor `v1.3.9-bone` with three precompile patches, full source | LGPL-3.0-or-later (upstream files keep theirs) |
 | `third_party/bor-patches/` | the three patches as `git format-patch` files | LGPL-3.0-or-later |
-| `third_party/licenses/` | licence files of the Go and Rust standard libraries, glibc, libgcc | as stated in each |
+| `third_party/licenses/` | licence files of the Go and Rust standard libraries, musl, libgcc | as stated in each |
 
-See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for every component of the binaries, and the
-obligation that a binary release has for the statically linked glibc. `reuse lint` (REUSE 3.3)
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for every component of the binaries and what a
+binary release has to carry (the LGPL-3.0 terms for bor; the C library is musl, MIT). `reuse lint` (REUSE 3.3)
 finds licence and copyright information for every file; its one remaining complaint, which makes it
 report the project as not compliant, is the deprecated identifier `GPL-3.0` in four unmodified bor
 test files (Solidity sources embedded as strings), which this repository does not change.

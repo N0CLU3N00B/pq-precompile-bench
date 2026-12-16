@@ -63,5 +63,5 @@ uses (Go's vendoring copies replaced modules too).
 ## `third_party/licenses/`
 
 Licence files of parts of the binaries that are not otherwise in this repository: the Go standard
-library, the Rust standard library, and the static C runtime (glibc, libgcc) of the build machine.
+library, the Rust standard library, and the static C runtime (musl, libgcc) of the build machine.
 Written by `scripts/collect-licenses.sh`. See `THIRD-PARTY-NOTICES.md`.

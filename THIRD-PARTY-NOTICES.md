@@ -30,8 +30,8 @@ their licence texts are in the places named.
 | tklauser/go-sysconf, tklauser/numcpus | v0.3.11, v0.6.0 | BSD-3-Clause, Apache-2.0 | `gobench/vendor/github.com/tklauser/*/LICENSE` |
 | rsc.io/tmplfunc | v0.0.3 | BSD-3-Clause | `gobench/vendor/rsc.io/tmplfunc/LICENSE` |
 | Go standard library and runtime | go1.22.12 | BSD-3-Clause | `third_party/licenses/go-stdlib-go1.22.12/`; source: the Go 1.22.12 distribution (https://go.dev/dl/) |
-| GNU C Library (static) | 2.39 (Ubuntu 2.39-0ubuntu8.13) | LGPL-2.1-or-later | `third_party/licenses/glibc/copyright`; source: **not in this repository**, see below |
-| libgcc (static) | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | GPL-3.0-or-later WITH GCC-exception-3.1 | `third_party/licenses/libgcc/copyright` |
+| musl C library (static, through musl-gcc) | 1.2.4 (Ubuntu musl 1.2.4-2) | MIT | `third_party/licenses/musl/copyright`; source: https://musl.libc.org/ |
+| GCC runtime: crtbeginS.o/crtendS.o, libgcc (static; no libgcc helper function was found linked) | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | GPL-3.0-or-later WITH GCC-exception-3.1 | `third_party/licenses/libgcc/copyright` |
 
 ## `slhbench`, `slhbench-soft-sha2` (Rust, statically linked)
 
@@ -39,18 +39,14 @@ their licence texts are in the places named.
 |---|---|---|---|
 | RustCrypto slh-dsa and its dependencies (sha2, keccak, shake, hybrid-array, digest, signature, ...) | `rustbench/Cargo.lock` | MIT OR Apache-2.0 (zerocopy: BSD-2-Clause OR Apache-2.0 OR MIT) | `rustbench/vendor/<crate>-<version>/LICENSE-*` |
 | Rust standard library | 1.99.1 | MIT OR Apache-2.0 (with the components listed in `COPYRIGHT-library.html`) | `third_party/licenses/rust-std-1.99.1/` |
-| GNU C Library, libgcc (static) | as above | as above | as above |
+| musl C library (static; the copy shipped with Rust's `x86_64-unknown-linux-musl` target) | as shipped with Rust 1.99.1 | MIT | `third_party/licenses/musl/copyright` |
+| LLVM libunwind (static; shipped with the same target) | as shipped with Rust 1.99.1 | Apache-2.0 WITH LLVM-exception | `third_party/licenses/rust-std-1.99.1/licenses/` (`Apache-2.0.txt`, `LLVM-exception.txt`) |
 
 ## The static C runtime in a binary release
 
-The binaries are linked statically against glibc so that they run on any x86-64 Linux, including
-a live system without installation. glibc is LGPL-2.1-or-later. Whoever distributes the binaries
-(for example as release assets) must, per section 6 of that licence, also provide the corresponding
-glibc source (Ubuntu's source package `glibc` 2.39-0ubuntu8.13) and enough to relink: this
-repository supplies the latter (the complete source of everything else and `scripts/build.sh`). A
-binary release therefore has to carry glibc's source package next to the binaries, or the build
-has to change to a C library without this obligation (for example musl, MIT). This repository
-itself contains no binaries.
+The binaries are linked statically against musl (MIT), so that they run on any x86-64 Linux,
+including a live system without installation. They contain no glibc code, and a binary release
+carries no obligation to provide C-library source. This repository itself contains no binaries.
 
 `pqbench` and `vecgen` are also a "Combined Work" with bor under section 4 of the GNU LGPL v3
 (statically linked). A binary release meets that section with this repository at the release's
