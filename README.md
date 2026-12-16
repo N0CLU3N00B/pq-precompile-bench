@@ -109,27 +109,27 @@ Implied gas rounded to 100. All prices for a 32-byte message.
 
 ### Intel Core i7-12700H (Alder Lake laptop, P-core, SHA-NI, no AVX-512), 2026-12-16
 
-t(ECRECOVER) = 41.0 µs (all three passes 41.0 to 41.1 µs), so 1 µs = 73.1 gas.
+t(ECRECOVER) = 41.0 µs (the three passes 40.9 to 41.0 µs), so 1 µs = 73.2 gas.
 
 | Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
 |---|---:|---|---:|---:|---:|---:|
 | SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 15,300 | 22,400 (3,195) | 26,700 | 0.65 |
-| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 8,700 | 12,700 (3,195) | 15,100 | 0.37 |
-| SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 46,700 | 69,000 (3,209) | 81,800 | - |
-| SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 38,300 | 56,800 (3,209) | 67,500 | - |
+| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 9,300 | 13,400 (3,195) | 15,900 | 0.39 |
+| SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 46,000 | 67,600 (3,209) | 80,200 | - |
+| SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 40,200 | 59,700 (3,209) | 70,900 | - |
 | ML-DSA-65 `0x0113` | 17,006 | bor + circl | 4,700 | 4,700 | - | 0.28 (worst) |
-| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 53.6 | - | - | 0.64 |
+| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 53.4 | - | - | 0.64 |
 | Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 28.8 | - | - | 0.60 |
 
 ### The same core with the non-SHA-NI code paths (`run.sh --emulate-no-sha-ni`)
 
-t(ECRECOVER) = 41.0 µs, 1 µs = 73.2 gas. Only the SHA-256 code changes; SHAKE, ML-DSA and Keccak-f
+t(ECRECOVER) = 40.9 µs, 1 µs = 73.3 gas. Only the SHA-256 code changes; SHAKE, ML-DSA and Keccak-f
 agree with the table above within 1 %.
 
 | Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
 |---|---:|---|---:|---:|---:|---:|
-| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 39,900 | 58,200 (3,195) | 69,400 | **1.69** |
-| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 26,100 | 37,800 (3,195) | 45,100 | 1.10 |
+| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 39,900 | 58,300 (3,195) | 69,500 | **1.70** |
+| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 26,900 | 39,000 (3,195) | 46,400 | 1.13 |
 
 ### Intel Core i7-4790K (Haswell, no SHA-NI)
 
@@ -142,21 +142,27 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   assumption the thread made for its worst-case scaling; here it is measured up to 3,209 calls.
 - With SHA-NI, `0x0115` at 41,012 gas covers even the extrapolated ceiling (26,700). Without SHA-NI
   code paths, honest signatures already cost about the price (39,900), ground invalid ones 1.42 times
-  it (58,200), and the ceiling 1.69 times (69,400). The price is too low for a CPU without SHA-NI
+  it (58,300), and the ceiling 1.70 times (69,500). The price is too low for a CPU without SHA-NI
   unless the client's library is faster than circl v1.6.3.
-- circl's SHA2-128s verification takes 1.75 times as long as RustCrypto's with SHA-NI and 1.53 times
+- circl's SHA2-128s verification takes 1.64 times as long as RustCrypto's with SHA-NI and 1.49 times
   without it. circl hashes every call from scratch (two SHA-256 compressions for each F, the first
   being the same padded public seed every time); RustCrypto reuses that first block.
-- SHAKE-128s does not depend on SHA-NI and costs 46,700 (circl) and 38,300 (RustCrypto) gas at the
-  median, 69,000 and 56,800 on the ground vectors.
+- SHAKE-128s does not depend on SHA-NI and costs 46,000 (circl) and 40,200 (RustCrypto) gas at the
+  median, 67,600 and 59,700 on the ground vectors.
 - ML-DSA-65 takes about 4,700 gas worth of time against a price of 17,006; invalid signatures cost
   the same as valid ones.
-- Laptop caveat: the core-throttle counter rose during both runs (thermal events, 5,983 and 6,847
-  in the two runs); ECRECOVER stayed at 41.0 to 41.1 µs in every pass. An earlier pair of runs with binaries that
-  differed only in their embedded VCS stamp gave the same figures within 2 %.
+- Laptop caveat: the core-throttle counter rose during both runs (thermal events, 4,337 and 4,941
+  in the two runs); ECRECOVER stayed at 40.9 to 41.0 µs in every pass.
+- The C library matters for the Rust reference only. An earlier pair of runs of the same code linked
+  against glibc instead of musl gave the same figures for everything in Go (bor, circl, ECRECOVER)
+  within 0.3 %, but RustCrypto 4 to 7 % faster: under musl each verification costs about 3.6 µs more
+  in its fixed part and 2 to 5 % more per hash call. Parsing and verification in slh-dsa 0.2.0 do
+  not allocate (the signature is copied into stack arrays), so the likely cause is musl's plain
+  `memcpy`/`memset`, where glibc picks vectorised versions at run time; this was not profiled. The
+  precompile figures do not depend on it; the RustCrypto figures here are slightly conservative.
 - Compared with the thread's figures for RustCrypto (SHA2-128s median, gas): 10,800 (Apple M5 Max),
-  14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI); this laptop gives 8,700 with SHA-NI and
-  26,100 with the portable SHA-256 code. Emulation on a modern core is no substitute for an old one;
+  14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI); this laptop gives 9,300 with SHA-NI and
+  26,900 with the portable SHA-256 code. Emulation on a modern core is no substitute for an old one;
   the Haswell run will show where a real CPU without SHA-NI lands.
 
 ## Limits
