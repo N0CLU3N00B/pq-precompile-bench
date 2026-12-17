@@ -1,0 +1,14 @@
+# github.com/ethereum/go-ethereum v1.17.11 => ../third_party/go-ethereum-v1.17.11
+## explicit; go 1.22
+github.com/ethereum/go-ethereum/common/math
+github.com/ethereum/go-ethereum/crypto/secp256k1
+github.com/ethereum/go-ethereum/crypto/secp256k1/libsecp256k1/include
+github.com/ethereum/go-ethereum/crypto/secp256k1/libsecp256k1/src
+github.com/ethereum/go-ethereum/crypto/secp256k1/libsecp256k1/src/modules/recovery
+# golang.org/x/crypto v0.30.0
+## explicit; go 1.20
+golang.org/x/crypto/sha3
+# golang.org/x/sys v0.28.0
+## explicit; go 1.18
+golang.org/x/sys/cpu
+# github.com/ethereum/go-ethereum => ../third_party/go-ethereum-v1.17.11

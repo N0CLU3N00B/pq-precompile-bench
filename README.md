@@ -12,7 +12,8 @@ It times, as plain function calls on one pinned core (no node, no EVM around the
 
 | What | Code | Current price (32-byte message) |
 |---|---|---|
-| ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 | 3,000 |
+| ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 (bor's copy, version 0.1) | 3,000 |
+| ECRECOVER as the thread times it (second yardstick) | go-ethereum v1.17.11 `crypto/secp256k1`, cgo libsecp256k1 0.6.1-dev (`ecrbench`) | 3,000 |
 | ML-DSA-65 verify `0x0113` | bor + cloudflare/circl v1.6.3 | 17,000 + 6/word = 17,006 |
 | SLH-DSA-SHA2-128s verify `0x0115` | bor + cloudflare/circl v1.6.3 | 41,000 + 12/word = 41,012 |
 | SLH-DSA-SHAKE-128s verify (no precompile) | circl v1.6.3, the same call as `0x0115` | - |
@@ -30,21 +31,56 @@ Implied gas follows andreolf's post "What should native SLH-DSA verification cos
 
     implied gas = 3000 x t(verify) / t(ECRECOVER)
 
-with both times measured on the same machine in the same run. Here t(ECRECOVER) is the median of
-bor's ECRECOVER precompile `Run` (libsecp256k1 through cgo, as bor uses it; the raw
-`secp256k1.RecoverPubkey` call is recorded too). Every signature precompile is timed the same way,
+with both times measured on the same machine in the same run. Every figure is given against two
+ECRECOVER references (see "Reference timing" below): bor's ECRECOVER precompile `Run` as built here,
+and the thread's own anchor. Every signature precompile is timed the same way,
 as its `Run` on the input `pk || sig || msg`, so parsing is included. Each timed sample is one call
 (Keccak-f: a batch of 1,000 calls); the vectors of a parameter set are interleaved sample by sample,
-so slow drift hits all of them alike. A run has three passes that alternate Go and Rust, with
-ECRECOVER at the start and end of every Go pass.
+so slow drift hits all of them alike. A run has at least three passes (Go, then Rust), with both
+ECRECOVER references timed at the start and end of every pass; `run.sh` adds passes, up to eight,
+until the per-pass medians of both ECRECOVER references and of `0x0115` (valid median and slowest
+vector) agree within 2 %, and records the spread.
 
 `scripts/evaluate.py` reports per implementation and parameter set:
 
-- **median**: the median of all calls on honest vectors;
-- **worst measured**: the largest per-vector median over all vectors (for SLH-DSA the ground
-  invalid ones), with its hash-call count;
+- **median**: the median of all calls on valid vectors (this project's honest vectors and the
+  `andreolf-valid` ones);
+- **worst measured**: the largest per-vector median over all vectors (for SLH-DSA the invalid
+  ground and `andreolf-worst` ones), with its hash-call count;
 - **ceiling (extrapolated)**: a least-squares line `t = a + b x calls` through the per-vector
   medians, evaluated at the ceiling hash count (no signature reaches the ceiling; see below).
+
+### Reference timing: which ECRECOVER
+
+The thread anchors its gas figures to "C libsecp256k1": in its harness
+(andreolf/mldsa-gas-bench, `go/main.go`, `ecrecoverCgo`) that is go-ethereum's
+`crypto/secp256k1.RecoverPubkey` through cgo, followed by the Keccak-256 address of the recovered
+key and a comparison; its arm64 runs use go-ethereum v1.17.11. The build here measures two
+references in every pass:
+
+| Reference | What is timed | libsecp256k1 | Who runs it |
+|---|---|---|---|
+| **bor** (`pqbench`, impl `bor-0x01`) | bor's ECRECOVER precompile `Run` (input checks, recovery, Keccak-256 address) | bor's bundled copy, which reports version 0.1 (unchanged in bor since 2022) | **a Shibarium node**: bor's release build (`third_party/bor/.goreleaser.yml`, linux-amd64) and its Dockerfile build with cgo (`CC=gcc`, `CGO_ENABLED=1`), so `crypto/signature_cgo.go` and this library are linked, as here |
+| **thread** (`ecrbench`, impl `thread-libsecp256k1`) | `RecoverPubkey` + Keccak-256 address, the thread harness's function | 0.6.1-dev, go-ethereum v1.17.11's (`third_party/go-ethereum-v1.17.11`) | the thread's reference machines; current go-ethereum |
+
+Both are cgo libsecp256k1; neither is a pure-Go fallback. Our static musl build uses cgo too: the
+binary links `secp256k1_ext_ecdsa_recover`, and `signature_nocgo.go` (decred, pure Go) is not
+built. The two differ in library version: libsecp256k1 0.6 recovers about 1.5 times faster than
+bor's copy (results below), so the same verification time gives about 1.5 times the gas against
+the thread's anchor. Which reference prices a Shibarium precompile is a policy question; the bor
+column is what a node's own ECRECOVER costs, the thread column is comparable with the thread.
+`ecrbench` is a program of its own because the two library copies define the same C symbols.
+
+### Imported worst-case vectors (andreolf)
+
+Next to this project's vectors the benchmark runs the five `andreolf-valid-<i>`/`andreolf-worst-<i>`
+pairs of SLH-DSA-SHA2-128s that glaux-eth/fips205-evm-bench carries (MIT, commit `c114449`; they
+come from andreolf/mldsa-gas-bench). Each pair shares public key and 32-byte message; the worst
+signature was ground with 2^24 candidates per layer and fails at the final root comparison. The
+upstream file is in `vectors/glaux-fips205-evm-bench/` verbatim with its LICENSE and NOTICE;
+`bin/vecimport` turns the ten rows into `vectors/andreolf-sha2-128s.txt` after checking every verdict
+with circl and the counting verifier. Our hash-call counts for the five worst rows (3,105, 3,090,
+3,090, 3,075, 3,090) equal the `hash_calls` that andreolf's file states.
 
 ### Hash calls and the ceiling
 
@@ -187,38 +223,78 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   calldata costs are not priced.
 - On hybrid CPUs (P- and E-cores) the result depends on the pinned core; `run.sh` records its type.
 
-## Reproduce
+## Run it on your machine
 
-Requirements to build: Linux x86-64, Go 1.22.12, Rust 1.99.1 with the target
-`x86_64-unknown-linux-musl`, gcc and musl-gcc (Ubuntu 24.04: `gcc`, `musl-tools`). The binaries
-link musl statically, not glibc. Network is needed only for the toolchains: Go modules and Rust
-crates are vendored.
+Results from other CPUs are welcome, especially CPUs without SHA-NI: Intel Core desktop CPUs
+before the 11th generation (Rocket Lake), laptop CPUs before Ice Lake, Xeons before Ice Lake-SP,
+Atom-class CPUs before Goldmont; AMD has had SHA-NI since Zen (2017). `grep -m1 -wo sha_ni
+/proc/cpuinfo` prints `sha_ni` if a CPU has it. There is no image to boot: run the checked binaries
+on the Linux you have, or build them yourself.
 
-    scripts/build.sh                 # bin/pqbench, bin/vecgen, bin/slhbench, bin/slhbench-soft-sha2, bin/SHA256SUMS
-    scripts/check-binaries.sh        # static, baseline x86-64; SHA-NI/AVX-512 code only behind CPUID checks
-    QEMU=/path/to/qemu-x86_64 scripts/check-binaries.sh   # also runs everything under -cpu Haswell
-    scripts/make-vectors.sh          # optional: regenerates vectors/pq-vectors.txt (about an hour on 20 threads)
-    bash run.sh                      # one result file in results/
-    python3 scripts/evaluate.py results/<file>
+**What it needs:** Linux on x86-64 with bash, coreutils, util-linux (`lscpu`, `taskset`) and
+python3; a plain Ubuntu live system has all of them. No network, no root, no installation. Close
+other programs that use the CPU; a laptop should be on mains power. A run takes a few minutes and
+writes a few MB.
 
-`scripts/build.sh` builds the published binaries bit for bit with the toolchain versions it names
-(`bin/SHA256SUMS`). `scripts/make-bundle.sh` packs the run-time bundle (binaries, vectors, `run.sh`,
-evaluation) for a machine without network or installation, such as a live USB system.
+**With the published binaries** (the release archive `slhdsa-bench-pack-<date>-<commit>.tar.gz`):
 
-`cd gobench && go test ./slh/` checks the counting verifier against circl and the grinder against the
-verifier.
+    sha256sum -c slhdsa-bench-pack-*.tar.gz.sha256     # the archive is the published one
+    tar xzf slhdsa-bench-pack-*.tar.gz && cd slhdsa-bench-pack-*/
+    bash run.sh
+
+`run.sh` checks every file of the archive against `SHA256SUMS` before it starts (a mismatch is
+reported and marked in the result), detects the CPU model and `sha_ni`, pins itself to one
+performance core, runs this project's vectors and the andreolf worst-case pairs until the medians
+are stable, and ends with one line to copy, for example:
+
+    slhdsa-bench-pack <commit> | <CPU model> | sha_ni no | ECRECOVER: bor 0x01 <t> us, thread libsecp256k1 0.6 <t> us | SLH-DSA-SHA2-128s bor 0x0115: median <t> us, worst <t> us (<vector>, <calls> calls), andreolf-worst max <t> us | gas vs bor ECRECOVER: median <g>, worst <g> | gas vs thread ECRECOVER: median <g>, worst <g> | Polygon price 41,012 | <n> passes, spread <s>%
+
+The raw timings and the machine state (CPU model and flags, kernel version, governor, turbo,
+throttle counters, load; no hostname, user name or path) are in `results/<cpu>-<time>.txt`; send
+that file with the line. `python3 scripts/evaluate.py results/<file>` prints the full gas tables.
+Options: `bash run.sh --help`.
+
+**Building the binaries yourself** (instead of trusting ours): Linux x86-64, Go 1.22.12, Rust
+1.99.1 with the target `x86_64-unknown-linux-musl`, gcc and musl-gcc (Ubuntu 24.04: `gcc`,
+`musl-tools`); the binaries link musl statically, not glibc. Go modules and Rust crates are
+vendored, so the build itself needs no network.
+
+    git clone <this repository> && cd slhdsa-bench-pack && git checkout <commit>
+    rustup toolchain install 1.99.1 && rustup target add x86_64-unknown-linux-musl --toolchain 1.99.1
+    PATH=/path/to/go1.22.12/bin:$PATH RUSTUP_TOOLCHAIN=1.99.1 scripts/build.sh
+    sha256sum -c bin/SHA256SUMS && bash run.sh
+
+`scripts/build.sh` writes `bin/SHA256SUMS`; with the toolchain versions it names (Go 1.22.12,
+Rust 1.99.1, Ubuntu 24.04's gcc-13 13.3.0-6ubuntu2~24.04.2, binutils 2.42-4ubuntu2.12, musl
+1.2.4-2) the binaries are identical to ours, byte for byte (`git diff --no-index` of the two
+`SHA256SUMS`). Other package versions build working binaries with other bytes: an Ubuntu gcc or
+binutils update alone changes them, and `apt --snapshot <date>` (Ubuntu's snapshot archive)
+installs the versions of a past date. `scripts/check-binaries.sh` then shows that the binaries are
+static, baseline x86-64 and use SHA-NI or AVX-512 only behind CPUID checks; with
+`QEMU=/path/to/qemu-x86_64` it also runs all of them on an emulated Haswell, which faults on SHA-NI
+and AVX-512.
+
+Other maintenance commands:
+
+    scripts/make-vectors.sh          # regenerates vectors/pq-vectors.txt (about an hour on 20 threads)
+    bin/vecimport -in vectors/glaux-fips205-evm-bench/pure-empty.jsonl -out vectors/andreolf-sha2-128s.txt
+    scripts/make-bundle.sh           # the release archive and its .sha256 (needs a clean checkout)
+    cd gobench && go test ./slh/     # counting verifier against circl, grinder against the verifier
 
 ## Layout
 
 | Path | Content | Licence |
 |---|---|---|
-| `gobench/` | Go harness: `cmd/pqbench` (timing), `cmd/vecgen` (vectors), `slh/` (counting verifier, grinder), `vendor/` | Apache-2.0; vendor: each module's own |
+| `gobench/` | Go harness: `cmd/pqbench` (timing), `cmd/vecgen` (vectors), `cmd/vecimport` (imported vectors), `slh/` (counting verifier, grinder), `vendor/` | Apache-2.0; vendor: each module's own |
+| `ecrbench/` | the thread's ECRECOVER reference (go-ethereum v1.17.11 `crypto/secp256k1`), `vendor/` | Apache-2.0; vendor: each module's own |
 | `rustbench/` | Rust harness for RustCrypto `slh-dsa`, `vendor/` | Apache-2.0; vendor: each crate's own |
 | `run.sh`, `scripts/` | start script, build, checks, vectors, evaluation, bundle | Apache-2.0 |
-| `vectors/` | the benchmark vectors and the grinder's log | Apache-2.0 |
+| `vectors/` | this project's vectors and the grinder's log; `andreolf-sha2-128s.txt` | Apache-2.0; the andreolf file MIT |
+| `vectors/glaux-fips205-evm-bench/` | upstream corpus file with its LICENSE, NOTICE, provenance | MIT |
 | `results/` | raw result files of the runs (xz) | Apache-2.0 |
 | `third_party/bor/` | bor `v1.3.9-bone` with three precompile patches, full source | LGPL-3.0-or-later (upstream files keep theirs) |
 | `third_party/bor-patches/` | the three patches as `git format-patch` files | LGPL-3.0-or-later |
+| `third_party/go-ethereum-v1.17.11/` | go-ethereum's `crypto/secp256k1` (with libsecp256k1 0.6.1-dev) and `common/math`, verbatim | BSD-3-Clause, MIT, LGPL-3.0-or-later (see its PROVENANCE.md) |
 | `third_party/licenses/` | licence files of the Go and Rust standard libraries, musl, libgcc | as stated in each |
 
 See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for every component of the binaries and what a
@@ -232,4 +308,5 @@ test files (Solidity sources embedded as strings), which this repository does no
 The harness, scripts, documentation, vectors and results are licensed under the Apache License 2.0
 (`LICENSE`). `third_party/bor/` and `third_party/bor-patches/` are licensed under the GNU Lesser
 General Public License v3.0 or later (`LICENSES/LGPL-3.0-or-later.txt`; the GPL v3 text it refers to
-is `third_party/bor/COPYING`).
+is `third_party/bor/COPYING`). `third_party/go-ethereum-v1.17.11/` keeps go-ethereum's licences, and
+the imported vectors keep theirs (MIT, with their LICENSE and NOTICE); see THIRD-PARTY-NOTICES.md.

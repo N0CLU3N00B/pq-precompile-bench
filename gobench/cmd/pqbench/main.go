@@ -50,7 +50,21 @@ func fail(format string, a ...any) {
 	os.Exit(1)
 }
 
-func loadVectors(path string) []vector {
+// validKind: the vector kinds whose signatures must verify (this project's
+// honest vectors and the andreolf-valid half of the imported pairs); every
+// other kind (ground, andreolf-worst, invalid) must be rejected.
+func validKind(kind string) bool { return kind == "honest" || kind == "andreolf-valid" }
+
+// loadVectors reads a comma-separated list of vector files.
+func loadVectors(paths string) []vector {
+	var out []vector
+	for _, p := range strings.Split(paths, ",") {
+		out = append(out, loadVectorFile(p)...)
+	}
+	return out
+}
+
+func loadVectorFile(path string) []vector {
 	f, err := os.Open(path)
 	if err != nil {
 		fail("%v", err)
@@ -72,7 +86,7 @@ func loadVectors(path string) []vector {
 			return b
 		}
 		v := vector{set: fs[1], kind: fs[2], id: fs[3], calls: fs[4], pk: dec(fs[7]), msg: dec(fs[8]), sig: dec(fs[9])}
-		v.want = v.kind == "honest"
+		v.want = validKind(v.kind)
 		v.input = bytes.Join([][]byte{v.pk, v.sig, v.msg}, nil)
 		out = append(out, v)
 	}
@@ -115,7 +129,7 @@ type target struct {
 }
 
 func main() {
-	vecPath := flag.String("vectors", "vectors/pq-vectors.txt", "vector file")
+	vecPath := flag.String("vectors", "vectors/pq-vectors.txt", "vector files, comma-separated")
 	samples := flag.Int("samples", 300, "timed calls per vector and pass (ECRECOVER: x10, over 16 inputs)")
 	pass := flag.Int("pass", 1, "pass number written into the S lines")
 	warmup := flag.Duration("warmup", 0, "busy ECRECOVER loop before timing")

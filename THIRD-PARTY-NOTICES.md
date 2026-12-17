@@ -6,11 +6,30 @@ SPDX-License-Identifier: Apache-2.0
 # Third-party components
 
 This project's own files (harness, scripts, documentation, vectors, results) are Apache-2.0
-(`LICENSE`, `LICENSES/Apache-2.0.txt`). The binaries built by `scripts/build.sh` also contain the
-components below. Their full source is in this repository unless the last column says otherwise;
-their licence texts are in the places named.
+(`LICENSE`, `LICENSES/Apache-2.0.txt`), except the imported vectors below. The binaries built by
+`scripts/build.sh` also contain the components below. Their full source is in this repository
+unless the last column says otherwise; their licence texts are in the places named.
 
-## `pqbench`, `vecgen` (Go, cgo, statically linked)
+## Imported vectors
+
+| Data | Source | Licence | Licence text |
+|---|---|---|---|
+| `vectors/glaux-fips205-evm-bench/pure-empty.jsonl` (verbatim) and `vectors/andreolf-sha2-128s.txt` (its ten `andreolf-*` rows in this project's format, made by `vecimport`) | glaux-eth/fips205-evm-bench at commit `c114449648b3259b4d2742e9507bce54e4cf89d0`; the `andreolf-*` signatures come from andreolf/mldsa-gas-bench at commit `4328ebd719831016b83fc9b93e60bf671aeece7d`, the other rows include NIST ACVP sample vectors (public domain in the US) | MIT (Copyright (c) 2026 Samuele Martinalli; the andreolf vectors Copyright (c) 2026 Francesco Andreoli) | `vectors/glaux-fips205-evm-bench/LICENSE` and `NOTICE`, kept with the files; provenance `vectors/glaux-fips205-evm-bench/PROVENANCE.md` |
+
+## `ecrbench` (Go, cgo, statically linked)
+
+| Component | Version | Licence | Source and licence text |
+|---|---|---|---|
+| go-ethereum `crypto/secp256k1` Go wrapper | v1.17.11 | BSD-3-Clause | `third_party/go-ethereum-v1.17.11/crypto/secp256k1/LICENSE`; provenance `third_party/go-ethereum-v1.17.11/PROVENANCE.md` |
+| libsecp256k1 (C, bundled in it) | 0.6.1-dev, as in go-ethereum v1.17.11 | MIT | `third_party/go-ethereum-v1.17.11/crypto/secp256k1/libsecp256k1/COPYING` |
+| go-ethereum `common/math` | v1.17.11 | LGPL-3.0-or-later | `third_party/go-ethereum-v1.17.11/` (`COPYING.LESSER`, `COPYING`) |
+| golang.org/x/crypto (sha3), golang.org/x/sys (cpu) | v0.30.0, v0.28.0 | BSD-3-Clause | `ecrbench/vendor/golang.org/x/*/LICENSE`, `PATENTS` |
+| Go standard library and runtime, musl, GCC runtime | as for `pqbench` below | as below | as below |
+
+`ecrbench` is a "Combined Work" with go-ethereum's LGPL code in the sense of section 4 of the GNU
+LGPL v3, as `pqbench` is with bor (see the end of this file); the same applies.
+
+## `pqbench`, `vecgen`, `vecimport` (Go, cgo, statically linked)
 
 | Component | Version | Licence | Source and licence text |
 |---|---|---|---|
@@ -31,7 +50,7 @@ their licence texts are in the places named.
 | rsc.io/tmplfunc | v0.0.3 | BSD-3-Clause | `gobench/vendor/rsc.io/tmplfunc/LICENSE` |
 | Go standard library and runtime | go1.22.12 | BSD-3-Clause | `third_party/licenses/go-stdlib-go1.22.12/`; source: the Go 1.22.12 distribution (https://go.dev/dl/) |
 | musl C library (static, through musl-gcc) | 1.2.4 (Ubuntu musl 1.2.4-2) | MIT | `third_party/licenses/musl/copyright`; source: https://musl.libc.org/ |
-| GCC runtime: crtbeginS.o/crtendS.o, libgcc (static; no libgcc helper function was found linked) | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1) | GPL-3.0-or-later WITH GCC-exception-3.1 | `third_party/licenses/libgcc/copyright` |
+| GCC runtime: crtbeginS.o/crtendS.o, libgcc (static; no libgcc helper function was found linked) | GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2) | GPL-3.0-or-later WITH GCC-exception-3.1 | `third_party/licenses/libgcc/copyright` |
 
 ## `slhbench`, `slhbench-soft-sha2` (Rust, statically linked)
 
@@ -47,10 +66,14 @@ their licence texts are in the places named.
 
 The binaries are linked statically against musl (MIT), so that they run on any x86-64 Linux,
 including a live system without installation. They contain no glibc code, and a binary release
-carries no obligation to provide C-library source. This repository itself contains no binaries.
+carries no obligation to provide C-library source. This repository contains none of the built
+binaries (only upstream test and build files inside `third_party/bor`).
 
-`pqbench` and `vecgen` are also a "Combined Work" with bor under section 4 of the GNU LGPL v3
-(statically linked). A binary release meets that section with this repository at the release's
-commit: the licence notice (`LICENSES/LGPL-3.0-or-later.txt`, `third_party/bor/COPYING`), the
-complete source of bor and of the harness (`third_party/bor/`, `gobench/`), and the means to relink
-against a modified bor (`gobench/go.mod` points at `third_party/bor`; `scripts/build.sh`).
+`pqbench`, `vecgen` and `vecimport` are also a "Combined Work" with bor, and `ecrbench` with
+go-ethereum's `common/math`, under section 4 of the GNU LGPL v3 (statically linked). A binary
+release meets that section with this repository at the release's commit: the licence notice
+(`LICENSES/LGPL-3.0-or-later.txt`, `third_party/bor/COPYING`,
+`third_party/go-ethereum-v1.17.11/COPYING`), the complete source of the libraries and of the
+harness (`third_party/bor/`, `third_party/go-ethereum-v1.17.11/`, `gobench/`, `ecrbench/`), and
+the means to relink against modified copies (`gobench/go.mod` and `ecrbench/go.mod` point at
+them; `scripts/build.sh`).

@@ -22,7 +22,7 @@ ulimit -c 0
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-$root/bin}
-vec=${2:-$root/vectors/pq-vectors.txt}
+vec=${2:-$root/vectors/pq-vectors.txt,$root/vectors/andreolf-sha2-128s.txt}
 status=0
 
 # Functions allowed to hold such code, because their callers pick them from
@@ -80,10 +80,10 @@ report() { # <class lines> <class> <label> <allow>
   [ "$any" = 1 ] || echo "    none"
 }
 
-for b in pqbench vecgen slhbench slhbench-soft-sha2; do
+for b in pqbench ecrbench vecgen vecimport slhbench slhbench-soft-sha2; do
   f=$bin/$b
-  # The USB bundle leaves out vecgen (only needed to make vectors); every other binary is required.
-  if [ "$b" = vecgen ] && [ ! -e "$f" ]; then echo "== vecgen: not present (bundle), skipped"; continue; fi
+  # The bundle leaves out vecgen and vecimport (they only make the vector files); the others are required.
+  case $b in vecgen|vecimport) if [ ! -e "$f" ]; then echo "== $b: not present (bundle), skipped"; continue; fi ;; esac
   echo "== $b ($(sha256sum "$f" | cut -c1-16)...)"
   desc=$(LC_ALL=C file -b "$f")
   echo "  file: $desc"
@@ -106,7 +106,7 @@ if [ -n "${QEMU:-}" ]; then
     case "$p:$rc" in none:0|sha:3|avx512:3) r="as expected (exit $rc)" ;; *) r="UNEXPECTED (exit $rc)"; status=1 ;; esac
     echo "  isa-probe $p: $r"
   done
-  for cmd in "pqbench -vectors $vec -samples 2" "slhbench -vectors $vec -samples 2" "slhbench-soft-sha2 -vectors $vec -samples 2"; do
+  for cmd in "pqbench -vectors $vec -samples 2" "ecrbench -samples 2" "slhbench -vectors $vec -samples 2" "slhbench-soft-sha2 -vectors $vec -samples 2"; do
     set -- $cmd
     exe=$1; shift
     if out=$("$QEMU" -cpu Haswell "$bin/$exe" "$@" 2>&1); then

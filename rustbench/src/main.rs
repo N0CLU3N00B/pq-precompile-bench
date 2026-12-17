@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Times RustCrypto `slh-dsa` 0.2.0 verification (pure mode, empty context)
-//! on the SLH-DSA vectors of the slhdsa-bench-pack vector file. Each timed
+//! on the SLH-DSA vectors of the slhdsa-bench-pack vector files. Each timed
 //! call parses the public key and the signature and verifies, as a
 //! precompile would. Output lines match `pqbench`:
 //!
@@ -59,9 +59,13 @@ fn main() {
         }
     }
 
-    let file = std::fs::File::open(&vectors_path).expect("open vector file");
+    // -vectors takes a comma-separated list of files.
     let mut vecs = Vec::new();
-    for line in std::io::BufReader::new(file).lines() {
+    let lines = vectors_path.split(',').flat_map(|p| {
+        let file = std::fs::File::open(p).unwrap_or_else(|e| panic!("open vector file {p}: {e}"));
+        std::io::BufReader::new(file).lines()
+    });
+    for line in lines {
         let line = line.expect("read vector file");
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() != 10 || f[0] != "V" || !f[1].starts_with("slh-") {
@@ -92,7 +96,9 @@ fn main() {
         let vs: Vec<&Vector> = vecs.iter().filter(|v| v.set == set).collect();
         assert!(!vs.is_empty(), "no vectors for {set}");
         for v in &vs {
-            let ok = run(&v.pk, &v.msg, &v.sig) == (v.kind == "honest");
+            // Valid kinds: this project's honest vectors and andreolf-valid; all others must fail.
+            let valid = v.kind == "honest" || v.kind == "andreolf-valid";
+            let ok = run(&v.pk, &v.msg, &v.sig) == valid;
             writeln!(w, "C {impl_name} {set} {} {} {}", v.kind, v.id, if ok { "ok" } else { "FAIL" }).unwrap();
             if !ok {
                 w.flush().unwrap();

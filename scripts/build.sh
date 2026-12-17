@@ -13,8 +13,12 @@
 #     4fa4f869b0f7fc6bb1eb2660e74657fbf04cdd290b5aef905585c86051b34d43)
 #   Rust 1.99.1 with the target x86_64-unknown-linux-musl (rustup target add
 #     x86_64-unknown-linux-musl), which links the musl C library shipped with it
-#   gcc 13.3.0 (Ubuntu 24.04: 13.3.0-6ubuntu2~24.04.1) with musl 1.2.4 through
-#     musl-gcc (Ubuntu 24.04: apt install musl-tools; musl, musl-dev, musl-tools 1.2.4-2)
+#   gcc 13.3.0 and binutils 2.42 (Ubuntu 24.04 packages gcc-13 13.3.0-6ubuntu2~24.04.2,
+#     binutils 2.42-4ubuntu2.12) with musl 1.2.4 through musl-gcc (Ubuntu 24.04:
+#     apt install musl-tools; musl, musl-dev, musl-tools 1.2.4-2)
+# The bytes depend on these exact package versions (a gcc/binutils update
+# changes them); Ubuntu's snapshot archive (apt --snapshot <date>) installs
+# the versions of a given date. See README, "Run it on your machine".
 # Both C libraries are musl (MIT), linked statically; no glibc code is in the binaries.
 # Network: none; Go modules and Rust crates are vendored.
 #
@@ -42,15 +46,21 @@ command -v "$musl_gcc" >/dev/null || { echo "build.sh: $musl_gcc not found (Ubun
 # out of the binary. Go sources come from gobench/vendor (go mod vendor; bor's
 # packages from third_party/bor), so the Go part builds without network.
 export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CFLAGS=-O2 GOFLAGS=-mod=vendor CC="$musl_gcc"
-for cmd in pqbench vecgen; do
+gobuild() { # <module dir> <package> <output name>
   # netgo,osusergo: Go's own resolver and user lookup (bor pulls in package
   # net; the bench never resolves names), so no libc name-service code is used.
   # -buildvcs=false: no git revision in the binary, so the bytes depend on the
   # source only, not on whether it is a clean checkout, a dirty one or a tarball.
-  (cd "$root/gobench" && go build -trimpath -buildvcs=false -tags netgo,osusergo \
+  (cd "$root/$1" && go build -trimpath -buildvcs=false -tags netgo,osusergo \
     -ldflags '-w -buildid= -linkmode external -extldflags "-static"' \
-    -o "$out/$cmd" "./cmd/$cmd")
+    -o "$out/$3" "$2")
+}
+for cmd in pqbench vecgen vecimport; do
+  gobuild gobench "./cmd/$cmd" "$cmd"
 done
+# The thread's ECRECOVER anchor: go-ethereum v1.17.11's crypto/secp256k1, a
+# module of its own (third_party/go-ethereum-v1.17.11, vendored in ecrbench/vendor).
+gobuild ecrbench . ecrbench
 
 # Rust: the musl target (static, self-contained), baseline x86-64. Paths of the
 # crate sources and of this checkout are remapped so that panic locations carry
@@ -69,5 +79,5 @@ build_rust slhbench ""
 # emulating such a CPU on one that has SHA-NI (run.sh --emulate-no-sha-ni).
 build_rust slhbench-soft-sha2 '--cfg sha2_backend="soft"'
 
-(cd "$out" && sha256sum pqbench vecgen slhbench slhbench-soft-sha2 > SHA256SUMS)
+(cd "$out" && sha256sum pqbench ecrbench vecgen vecimport slhbench slhbench-soft-sha2 > SHA256SUMS)
 cat "$out/SHA256SUMS"

@@ -4,7 +4,7 @@ SPDX-PackageComment = "Benchmark of post-quantum signature precompiles; own file
 
 # Own data files that cannot carry a header.
 [[annotations]]
-path = ["vectors/**", "results/**", "rustbench/Cargo.lock", "gobench/go.sum"]
+path = ["vectors/**", "results/**", "rustbench/Cargo.lock", "gobench/go.sum", "ecrbench/go.sum"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Alex (Stoney)"
 SPDX-License-Identifier = "Apache-2.0"
@@ -21,12 +21,12 @@ SPDX-License-Identifier = "LGPL-3.0-or-later"
 # Vendored modules and crates: each carries its own licence file in its
 # directory (see THIRD-PARTY-NOTICES.md); these entries name them.
 [[annotations]]
-path = ["gobench/vendor/modules.txt"]
+path = ["gobench/vendor/modules.txt", "ecrbench/vendor/modules.txt"]
 SPDX-FileCopyrightText = "2026 Alex (Stoney)"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["gobench/vendor/github.com/cloudflare/circl/**", "gobench/vendor/golang.org/x/**", "gobench/vendor/github.com/bits-and-blooms/**", "gobench/vendor/github.com/holiman/**", "gobench/vendor/github.com/mmcloughlin/**", "gobench/vendor/github.com/shirou/**", "gobench/vendor/github.com/tklauser/go-sysconf/**", "gobench/vendor/rsc.io/**", "gobench/vendor/github.com/go-ole/**", "gobench/vendor/github.com/yusufpapurcu/**"]
+path = ["gobench/vendor/github.com/cloudflare/circl/**", "gobench/vendor/golang.org/x/**", "ecrbench/vendor/golang.org/x/**", "gobench/vendor/github.com/bits-and-blooms/**", "gobench/vendor/github.com/holiman/**", "gobench/vendor/github.com/mmcloughlin/**", "gobench/vendor/github.com/shirou/**", "gobench/vendor/github.com/tklauser/go-sysconf/**", "gobench/vendor/rsc.io/**", "gobench/vendor/github.com/go-ole/**", "gobench/vendor/github.com/yusufpapurcu/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
 SPDX-License-Identifier = "BSD-3-Clause"
@@ -76,6 +76,37 @@ path = ["rustbench/vendor/zerocopy-0.8.66/ci/check_packaging.sh"]
 precedence = "override"
 SPDX-FileCopyrightText = "The Fuchsia Authors"
 SPDX-License-Identifier = "BSD-2-Clause OR Apache-2.0 OR MIT"
+
+# go-ethereum v1.17.11, two packages copied for ecrbench (and vendored from
+# there): common/math LGPL-3.0-or-later, the crypto/secp256k1 Go files
+# BSD-3-Clause, the bundled libsecp256k1 MIT. Of several matching annotations
+# the last one applies, so the narrower paths follow the wider one. The copy's
+# go.mod and PROVENANCE.md are this project's and carry their own headers.
+[[annotations]]
+path = ["third_party/go-ethereum-v1.17.11/**", "ecrbench/vendor/github.com/ethereum/go-ethereum/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The go-ethereum Authors"
+SPDX-License-Identifier = "LGPL-3.0-or-later"
+
+[[annotations]]
+path = ["third_party/go-ethereum-v1.17.11/crypto/secp256k1/**", "ecrbench/vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Jeffrey Wilcke, Felix Lange, Gustav Simonsson, ThePiachu, The Go Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["third_party/go-ethereum-v1.17.11/crypto/secp256k1/libsecp256k1/**", "ecrbench/vendor/github.com/ethereum/go-ethereum/crypto/secp256k1/libsecp256k1/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Pieter Wuille and the libsecp256k1 contributors"
+SPDX-License-Identifier = "MIT"
+
+# Imported vectors (MIT, glaux-eth/fips205-evm-bench and andreolf/mldsa-gas-bench),
+# kept with their LICENSE and NOTICE; PROVENANCE.md there is this project's.
+[[annotations]]
+path = ["vectors/glaux-fips205-evm-bench/pure-empty.jsonl", "vectors/glaux-fips205-evm-bench/LICENSE", "vectors/glaux-fips205-evm-bench/NOTICE", "vectors/andreolf-sha2-128s.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Samuele Martinalli; 2026 Francesco Andreoli"
+SPDX-License-Identifier = "MIT"
 
 # Licence files of the toolchains' runtime libraries.
 [[annotations]]
