@@ -178,7 +178,7 @@ def fmt_gas(g):
 def table(r, w, ecr, label):
     w(f"Implied gas against {label} (t = {fmt_us(ecr)} µs, 1 µs = {gas(1000, ecr):,.1f} gas):")
     w("")
-    w("| Set | Precompile, Polygon draft price (32-byte msg) | Implementation | Median µs | Median gas | Slowest measured µs (vector, calls) | Slowest measured gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price | Spread over passes (median / slowest) |")
+    w("| Set | Precompile, price (32-byte msg; source per row) | Implementation | Median µs | Median gas | Slowest measured µs (vector, calls) | Slowest measured gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price | Spread over passes (median / slowest) |")
     w("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for impl, st in r.impls():
         addr, price, src = PRICES.get(st, ("-", None, ""))

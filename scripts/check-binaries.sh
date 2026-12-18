@@ -39,7 +39,7 @@ allow_avx512='^(__[a-z0-9_]+_(evex|avx512)[a-z0-9_]*|keccak(\[[0-9a-f]+\])?::bac
 # AVX512. An instruction is AVX-512 if it is EVEX-encoded (opcode byte 0x62
 # after legacy prefixes; in 64-bit mode 0x62 is always EVEX), uses a zmm or
 # opmask register, or is an opmask instruction (k*). Continuation lines of
-# long instructions (bytes only, no mnemonic) are skipped. gawk's \b is a
+# long instructions (bytes only, no instruction names) are skipped. gawk's \b is a
 # backspace, so the patterns use explicit separators.
 scan_classes() {
   LC_ALL=C objdump -d -M att "$1" | awk -F'\t' '

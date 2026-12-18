@@ -14,15 +14,15 @@ figures for CPUs without SHA-NI are measured on that one machine.
 It times, as plain function calls with the timing thread pinned to one core (no node, no EVM around
 them):
 
-| What | Code | Price, Polygon draft (32-byte message) |
+| What | Code | Price (32-byte message), source |
 |---|---|---|
-| ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 (bor's copy, version 0.1) | 3,000 |
-| ECRECOVER as the thread times it (second yardstick) | go-ethereum v1.17.11 `crypto/secp256k1`, cgo libsecp256k1 0.6.1-dev (`ecrbench`) | 3,000 |
-| ML-DSA-65 verify `0x0113` | bor + cloudflare/circl v1.6.3 | 17,000 + 6/word = 17,006 |
-| SLH-DSA-SHA2-128s verify `0x0115` | bor + cloudflare/circl v1.6.3 | 41,000 + 12/word = 41,012 |
+| ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 (bor's copy, version 0.1) | 3,000, current price |
+| ECRECOVER as the thread times it (second yardstick) | go-ethereum v1.17.11 `crypto/secp256k1`, cgo libsecp256k1 0.6.1-dev (`ecrbench`) | 3,000, current price |
+| ML-DSA-65 verify `0x0113` | bor + cloudflare/circl v1.6.3 | 17,000 + 6/word = 17,006, Polygon draft |
+| SLH-DSA-SHA2-128s verify `0x0115` | bor + cloudflare/circl v1.6.3 | 41,000 + 12/word = 41,012, Polygon draft |
 | SLH-DSA-SHAKE-128s verify (no precompile) | circl v1.6.3, the same call as `0x0115` | - |
 | SLH-DSA-SHA2-128s and SHAKE-128s verify | RustCrypto `slh-dsa` 0.2.0 (reference) | - |
-| Keccak-p[1600, 24] and [1600, 12] `0x0102` | bor (this project's patch) | 12 + 3 x rounds = 84, 48 |
+| Keccak-p[1600, 24] and [1600, 12] `0x0102` | bor (this project's patch) | 12 + 3 x rounds = 84, 48, this project's bor patch 0001 |
 
 The ML-DSA-65 and SLH-DSA prices are those of Polygon's draft pull request
 [0xPolygon/bor#2516](https://github.com/0xPolygon/bor/pull/2516), ported unchanged to Shibarium's
@@ -169,8 +169,9 @@ of the way.
 ## Results
 
 Raw result files: `results/*.txt.xz`; the tables below are `python3 -I scripts/evaluate.py results/*.xz`.
-Implied gas rounded to 100. All prices for a 32-byte message; 41,012, 17,006 and 84 / 48 are the
-draft prices of Polygon's pull request. The summary lines below are quoted as their bundles
+Implied gas rounded to 100. All prices for a 32-byte message: 41,012 (`0x0115`) and 17,006
+(`0x0113`) are Polygon's draft prices, 84 / 48 (`0x0102`) this project's bor patch 0001, and 3,000
+(`0x01`) ECRECOVER's current price. The summary lines below are quoted as their bundles
 produced them; those say "Polygon price", bundles from this version on say "Polygon draft
 price". "Ceiling ÷ price" is the extrapolated ceiling over the price for SLH-DSA, the slowest
 vector for ML-DSA ("slowest") and the median for Keccak-f ("median"), which has no
