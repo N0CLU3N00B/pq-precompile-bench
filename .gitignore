@@ -7,5 +7,6 @@
 /bin/
 /build/
 /dist/
+__pycache__/
 # Session notes
 /TASKS-*.md
