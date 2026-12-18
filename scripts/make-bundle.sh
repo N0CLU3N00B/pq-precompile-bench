@@ -59,6 +59,20 @@ rm -f "$stage/$name/bin/vecgen" "$stage/$name/bin/vecimport"
 (cd "$stage/$name/bin" && grep -v -e ' vecgen$' -e ' vecimport$' SHA256SUMS > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
 printf 'slhdsa-bench-pack bundle\nsource commit %s\nsource repository %s\nbinaries built by scripts/build.sh at that commit\nThe complete source of the binaries (third_party/bor, third_party/go-ethereum-v1.17.11, gobench,\necrbench, rustbench with their vendor trees, build scripts) is that repository at that commit; this\narchive holds only what a run needs and the licence files.\n' \
   "$commit" "$SOURCE_URL" > "$stage/$name/BUNDLE-COMMIT.txt"
+# Every script (a file that starts with #!) and every binary in bin/ must be
+# executable, or "./run.sh" fails with "Permission denied" after unpacking. The
+# modes come from git (git archive), so a script must be committed as 100755.
+need_x() { # <dir>: lists files that must be executable
+  (cd "$1" && { find . -type f -path './bin/*' ! -name SHA256SUMS -printf '%P\n'
+    find . -type f ! -path './bin/*' -printf '%P\n' | while IFS= read -r f; do
+      if [ "$(head -c2 "$f")" = '#!' ]; then printf '%s\n' "$f"; fi; done; } | LC_ALL=C sort)
+}
+noexec=$(need_x "$stage/$name" | while IFS= read -r f; do if [ ! -x "$stage/$name/$f" ]; then printf '%s\n' "$f"; fi; done)
+[ -z "$noexec" ] || {
+  echo "make-bundle: these files lack the exec bit (commit them as 100755: git update-index --chmod=+x):" >&2
+  printf '  %s\n' $noexec >&2
+  exit 1
+}
 # SHA256SUMS at the top: every file of the bundle except itself, bin/SHA256SUMS
 # included (run.sh checks them all).
 (cd "$stage/$name" && find . -type f ! -path ./SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
@@ -66,4 +80,15 @@ printf 'slhdsa-bench-pack bundle\nsource commit %s\nsource repository %s\nbinari
 # same archive whatever the packer's umask.
 tar --sort=name --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --mtime="@$(git log -1 --format=%ct)" \
   -C "$stage" -cf - "$name" | gzip -9n > "$outdir/$name.tar.gz"
+# The same check on the finished archive: every file that must be executable
+# carries x for owner, group and others in the tar headers.
+archived_x=$(tar -tvzf "$outdir/$name.tar.gz" | awk '$1 ~ /^-rwxr-xr-x/ {sub(/^[^\/]*\//, "", $NF); print $NF}' | LC_ALL=C sort)
+missing=$(LC_ALL=C comm -23 <(need_x "$stage/$name") <(printf '%s\n' "$archived_x"))
+[ -z "$missing" ] || {
+  echo "make-bundle: the archive lost the exec bit of:" >&2
+  printf '  %s\n' $missing >&2
+  rm -f "$outdir/$name.tar.gz"
+  exit 1
+}
+echo "make-bundle: exec bit present on $(need_x "$stage/$name" | wc -l) scripts and binaries"
 (cd "$outdir" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
