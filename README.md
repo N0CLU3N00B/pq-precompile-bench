@@ -143,24 +143,38 @@ of the way.
 Raw result files: `results/*.txt.xz`; the tables below are `python3 scripts/evaluate.py results/*.xz`.
 Implied gas rounded to 100. All prices for a 32-byte message.
 
-### Intel Core i7-12700H (Alder Lake laptop, P-core, SHA-NI, no AVX-512), 2026-12-16
+### Intel Core i7-12700H (Alder Lake laptop, P-core, SHA-NI, no AVX-512), 2026-12-18
 
-t(ECRECOVER) = 41.0 µs (the three passes 40.9 to 41.0 µs), so 1 µs = 73.2 gas.
+Bundle `264a03df0` run as published (all 164 files checked), 3 passes, per-pass medians within
+0.6 %. The summary line of this run:
 
-| Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
+    slhdsa-bench-pack 264a03df0 | 12th Gen Intel(R) Core(TM) i7-12700H | sha_ni yes | ECRECOVER: bor 0x01 40.9 us, thread libsecp256k1 0.6 27.3 us | SLH-DSA-SHA2-128s bor 0x0115: median 208.8 us, worst 305.8 us (ground g01, 3,195 calls), andreolf-worst max 297.3 us | gas vs bor ECRECOVER: median 15,300, worst 22,400 | gas vs thread ECRECOVER: median 23,000, worst 33,600 | Polygon price 41,012 | 3 passes, spread 0.6%
+
+t(ECRECOVER): bor's `0x01` 40.9 µs (1 µs = 73.3 gas); the thread's anchor 27.3 µs (1 µs = 110.0 gas),
+1.50 times faster.
+
+| Set | Price | Implementation | Median gas, bor / thread | Worst measured gas (calls), bor / thread | Ceiling gas (extrapolated), bor / thread | Ceiling ÷ price, bor / thread |
 |---|---:|---|---:|---:|---:|---:|
-| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 15,300 | 22,400 (3,195) | 26,700 | 0.65 |
-| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 9,300 | 13,400 (3,195) | 15,900 | 0.39 |
-| SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 46,000 | 67,600 (3,209) | 80,200 | - |
-| SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 40,200 | 59,700 (3,209) | 70,900 | - |
-| ML-DSA-65 `0x0113` | 17,006 | bor + circl | 4,700 | 4,700 | - | 0.28 (worst) |
-| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 53.4 | - | - | 0.64 |
-| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 28.8 | - | - | 0.60 |
+| SLH-DSA-SHA2-128s `0x0115` | 41,012 | bor + circl | 15,300 / 23,000 | 22,400 / 33,600 (3,195) | 26,700 / 40,100 | 0.65 / **0.98** |
+| SLH-DSA-SHA2-128s | | RustCrypto 0.2.0 | 9,400 / 14,100 | 13,600 / 20,400 (3,195) | 16,100 / 24,200 | 0.39 / 0.59 |
+| SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 45,900 / 68,900 | 67,400 / 101,200 (3,209) | 80,100 / 120,300 | - |
+| SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 40,600 / 60,900 | 60,100 / 90,200 (3,209) | 71,500 / 107,200 | - |
+| ML-DSA-65 `0x0113` | 17,006 | bor + circl | 4,700 / 7,100 | 4,700 / 7,100 | - | 0.28 / 0.42 (worst) |
+| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 53.1 / 79.7 | - | - | 0.63 / 0.95 |
+| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 28.6 / 43.0 | - | - | 0.60 / 0.89 |
 
-### The same core with the non-SHA-NI code paths (`run.sh --emulate-no-sha-ni`)
+The andreolf worst-case signatures (3,075 to 3,105 calls) take at most 297.3 µs with `0x0115`
+(21,800 / 32,700 gas), a little below this project's 2^30 ground vectors (305.8 µs, 3,195 calls),
+as their hash counts predict: the 30 SLH-DSA-SHA2-128s vectors lie on one line `t = 5.8 µs +
+93.9 ns x calls` within 0.1 %. The run of 2026-12-16 with the previous binaries (`bor-0x01` only)
+gave the same `0x0115`, ML-DSA and Keccak figures within 1 %.
 
-t(ECRECOVER) = 40.9 µs, 1 µs = 73.3 gas. Only the SHA-256 code changes; SHAKE, ML-DSA and Keccak-f
-agree with the table above within 1 %.
+### The same core with the non-SHA-NI code paths (`run.sh --emulate-no-sha-ni`), 2026-12-16
+
+Previous binaries, before `ecrbench` existed: gas against bor's `0x01` only. t(ECRECOVER) =
+40.9 µs, 1 µs = 73.3 gas. Only the SHA-256 code changes; SHAKE, ML-DSA and Keccak-f agree with the
+table above within 1 %. Against the thread's anchor (27.3 µs in the run above, a cross-run
+estimate) the `0x0115` ceiling of 949 µs would be about 104,000 gas, 2.5 times the price.
 
 | Set | Price | Implementation | Median gas | Worst measured gas (calls) | Ceiling gas, extrapolated | Ceiling ÷ price |
 |---|---:|---|---:|---:|---:|---:|
@@ -174,9 +188,16 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
 ### Observations
 
 - Verification time is linear in the hash-call count for all four SLH-DSA implementations: a line
-  through the 20 vectors per set (honest and ground) misses none by more than 0.5 %. This is the
+  through the vectors of a set (20 per set; 30 for SHA2-128s with the andreolf pairs) misses none by
+  more than 0.5 %. This is the
   assumption the thread made for its worst-case scaling; here it is measured up to 3,209 calls.
-- With SHA-NI, `0x0115` at 41,012 gas covers even the extrapolated ceiling (26,700). Without SHA-NI
+- The ECRECOVER reference moves every figure by 1.5 times. Against bor's own `0x01` (what a
+  Shibarium node runs) `0x0115` is priced well above its cost with SHA-NI; against the thread's
+  anchor (libsecp256k1 0.6) its extrapolated ceiling reaches the price (0.98) even with SHA-NI,
+  and the ground vectors 0.82 of it. bor's ECRECOVER is the slow one here because its libsecp256k1
+  copy is old; a bor that updates it makes its own 3,000-gas yardstick 1.5 times faster.
+- With SHA-NI, `0x0115` at 41,012 gas covers even the extrapolated ceiling against bor's
+  ECRECOVER (26,700). Without SHA-NI
   code paths, honest signatures already cost about the price (39,900), ground invalid ones 1.42 times
   it (58,300), and the ceiling 1.70 times (69,500). The price is too low for a CPU without SHA-NI
   unless the client's library is faster than circl v1.6.3.
@@ -187,8 +208,10 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   median, 67,600 and 59,700 on the ground vectors.
 - ML-DSA-65 takes about 4,700 gas worth of time against a price of 17,006; invalid signatures cost
   the same as valid ones.
-- Laptop caveat: the core-throttle counter rose during both runs (thermal events, 4,337 and 4,941
-  in the two runs); ECRECOVER stayed at 40.9 to 41.0 µs in every pass.
+- Laptop caveat: the core-throttle counter rose during every run (thermal events: 4,287 in the run
+  of 2026-12-18, 4,337 and 4,941 in the two of 2026-12-16); ECRECOVER stayed at 40.9 to 41.0 µs in
+  every pass. The 2026-12-18 run held the machine alone (no other heavy job could start; load
+  average 1.1 before it, mostly an idle CI runner and the desktop).
 - The C library matters mainly for the Rust reference. An earlier pair of runs of the same code
   linked against glibc instead of musl gave the same figures for bor `0x0115`, `0x0113`, `0x0102`
   and ECRECOVER within 0.3 % (the circl SHAKE path was 1 to 2 % slower then, within run-to-run
@@ -198,9 +221,11 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
   `memcpy`/`memset`, where glibc picks vectorised versions at run time; this was not profiled. The
   precompile figures do not depend on it; the RustCrypto figures here are slightly conservative.
 - Compared with the thread's figures for RustCrypto (SHA2-128s median, gas): 10,800 (Apple M5 Max),
-  14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI); this laptop gives 9,300 with SHA-NI and
-  26,900 with the portable SHA-256 code. Emulation on a modern core is no substitute for an old one;
-  the Haswell run will show where a real CPU without SHA-NI lands.
+  14,900 (Sapphire Rapids) and 52,200 (Skylake, no SHA-NI), all against libsecp256k1 as the thread
+  anchors them. Against the same anchor this laptop gives 14,100 with SHA-NI (9,400 against bor's
+  `0x01`); with the portable SHA-256 code, 26,900 against bor's `0x01` (2026-12-16), about 40,000
+  against the thread's anchor (cross-run estimate). Emulation on a modern core is no substitute for
+  an old one; the Haswell run will show where a real CPU without SHA-NI lands.
 
 ## Limits
 
