@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build outputs: scripts/build.sh writes bin/ (published as release assets with
-# bin/SHA256SUMS, never committed) and build/ (cargo target dirs).
+# bin/SHA256SUMS, never committed; the published hashes are tracked in
+# release/SHA256SUMS) and build/ (cargo target dirs, empty Go module cache).
 /bin/
 /build/
 /dist/

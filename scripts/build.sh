@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Alex (Stoney)
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the static x86-64 binaries of the bundle into bin/ and writes
-# bin/SHA256SUMS. Baseline x86-64 only: GOAMD64=v1, no target-cpu, no
+# Builds the static x86-64 binaries of the bundle into bin/, writes
+# bin/SHA256SUMS and compares it with release/SHA256SUMS, the tracked hashes
+# of the published binaries. Baseline x86-64 only: GOAMD64=v1, no target-cpu, no
 # -march; code paths for SHA-NI, AVX2 or AVX-512 exist only behind the
 # libraries' own CPUID checks (see scripts/check-binaries.sh).
 #
@@ -20,7 +21,8 @@
 # changes them); Ubuntu's snapshot archive (apt --snapshot <date>) installs
 # the versions of a given date. See README, "Run it on your machine".
 # Both C libraries are musl (MIT), linked statically; no glibc code is in the binaries.
-# Network: none; Go modules and Rust crates are vendored.
+# Network: none; Go modules and Rust crates are vendored, and the Go builds use
+# an empty module cache of their own (build/empty-gomodcache) with GOPROXY=off.
 #
 # Usage: scripts/build.sh [output dir, default bin]
 #   MUSL_GCC=<path>   the musl-gcc wrapper to use (default: musl-gcc on PATH)
@@ -46,6 +48,15 @@ command -v "$musl_gcc" >/dev/null || { echo "build.sh: $musl_gcc not found (Ubun
 # out of the binary. Go sources come from gobench/vendor (go mod vendor; bor's
 # packages from third_party/bor), so the Go part builds without network.
 export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 CGO_CFLAGS=-O2 GOFLAGS=-mod=vendor CC="$musl_gcc"
+# An empty module cache of its own, and no proxy: with -mod=vendor Go still
+# embeds a dependency's h1: hash in the binary when the builder's module cache
+# happens to hold that module's .ziphash, and leaves it out otherwise, so the
+# bytes would depend on what the machine downloaded before. With an empty
+# cache no build embeds them.
+gomodcache=$root/build/empty-gomodcache
+rm -rf "${gomodcache:?}"
+mkdir -p "$gomodcache"
+export GOMODCACHE=$gomodcache GOPROXY=off GOSUMDB=off
 gobuild() { # <module dir> <package> <output name>
   # netgo,osusergo: Go's own resolver and user lookup (bor pulls in package
   # net; the bench never resolves names), so no libc name-service code is used.
@@ -81,3 +92,12 @@ build_rust slhbench-soft-sha2 '--cfg sha2_backend="soft"'
 
 (cd "$out" && sha256sum pqbench ecrbench vecgen vecimport slhbench slhbench-soft-sha2 > SHA256SUMS)
 cat "$out/SHA256SUMS"
+# release/SHA256SUMS (tracked) holds the hashes of the published binaries.
+if [ -r "$root/release/SHA256SUMS" ]; then
+  if diff -q "$root/release/SHA256SUMS" "$out/SHA256SUMS" >/dev/null; then
+    echo "build.sh: identical to the published binaries (release/SHA256SUMS)"
+  else
+    echo "build.sh: these binaries DIFFER from the published ones (release/SHA256SUMS):" >&2
+    diff "$root/release/SHA256SUMS" "$out/SHA256SUMS" >&2 || true
+  fi
+fi

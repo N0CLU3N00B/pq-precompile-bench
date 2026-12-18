@@ -5,10 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # slhdsa-bench-pack
 
-A self-contained benchmark that prices post-quantum signature precompiles by time, on CPUs with and
-without SHA-NI, including invalid SLH-DSA signatures ground towards the worst-case hash count.
+A self-contained benchmark that prices post-quantum signature precompiles by time, including invalid
+SLH-DSA signatures ground towards the worst-case hash count. It is meant for CPUs with and without
+SHA-NI; so far it has run on one CPU with SHA-NI (a laptop), once with its non-SHA-NI code paths
+switched on. Figures for CPUs without SHA-NI are estimates until a run on such a CPU (an Intel Core
+i7-4790K) is in.
 
-It times, as plain function calls on one pinned core (no node, no EVM around them):
+It times, as plain function calls with the timing thread pinned to one core (no node, no EVM around
+them):
 
 | What | Code | Current price (32-byte message) |
 |---|---|---|
@@ -39,14 +43,26 @@ as its `Run` on the input `pk || sig || msg`, so parsing is included. Each timed
 so slow drift hits all of them alike. A run has at least three passes (Go, then Rust), with both
 ECRECOVER references timed at the start and end of every pass; `run.sh` adds passes, up to eight,
 until the per-pass medians of both ECRECOVER references and of `0x0115` (valid median and slowest
-vector) agree within 2 %, and records the spread.
+vector) agree within 2 %, and records the spread; the summary line says `NOT STABLE` if they never
+do. The tables give every row's own spread as well, since the rule covers only those four series.
+
+Only the timing thread is pinned: the Go programs lock their measuring goroutine to its OS thread and
+pin that thread alone (`-cpu`), so Go's other threads (the scheduler's monitor, which takes the
+processor back during every cgo call longer than 20 µs, and the garbage collector) run on other
+cores, as they do in a node. Pinning the whole Go process to one core, as the bundles before
+`2026-12-18` did, preempted the ECRECOVER loops about 6,000 times a second and slowed the yardstick
+alone; the Rust binary is single-threaded and is pinned as a process. After every program of every
+pass the result file records the time, the core's frequency and its throttle counters, and it
+records the kernel's clock source (`run.sh` warns if it is not `tsc`: a slow clock weighs more on
+the short ECRECOVER samples and lowers the gas).
 
 `scripts/evaluate.py` reports per implementation and parameter set:
 
 - **median**: the median of all calls on valid vectors (this project's honest vectors and the
   `andreolf-valid` ones);
-- **worst measured**: the largest per-vector median over all vectors (for SLH-DSA the invalid
-  ground and `andreolf-worst` ones), with its hash-call count;
+- **slowest measured**: the largest per-vector median over all vectors (for SLH-DSA the invalid
+  ground and `andreolf-worst` ones), with its hash-call count; this is not the worst case, which
+  the next column estimates;
 - **ceiling (extrapolated)**: a least-squares line `t = a + b x calls` through the per-vector
   medians, evaluated at the ceiling hash count (no signature reaches the ceiling; see below).
 
@@ -71,6 +87,11 @@ the thread's anchor. Which reference prices a Shibarium precompile is a policy q
 column is what a node's own ECRECOVER costs, the thread column is comparable with the thread.
 `ecrbench` is a program of its own because the two library copies define the same C symbols.
 
+`ecrbench` reproduces the thread harness's function, library version and number of inputs (100), not
+its statistic: the harness takes the median of 15 round means of 2,000 calls, unpinned; here every
+call is one sample and the median runs over all of them, like every other figure of this pack. On
+the 2026-12-18 laptop run (before the pinning fix) the mean was 1.9 % above the median.
+
 ### Imported worst-case vectors (andreolf)
 
 Next to this project's vectors the benchmark runs the five `andreolf-valid-<i>`/`andreolf-worst-<i>`
@@ -92,10 +113,12 @@ maximum is 510 (all nibbles zero, C = 480 = 0x1E0), so the ceiling is
 2 + 183 + 70 + 7 x 510 = **3,825** calls for SHA2-128s, counting H_msg as 2 (SHA-256 of the
 message, then MGF1) as in the thread, and 3,824 for SHAKE-128s (H_msg is one SHAKE256 call). A
 random message gives 267.12 steps per layer on average, 2,124.9 calls in all (SHA2; exact
-expectation over the distribution of C, `scripts/expected-steps.py`). The thread's 262.5 steps and
-2,092.5 calls treat the three checksum digits as uniform; they are not (C lies near 240, so its top
-digit is 0 or 1). The 224 honest layer values of this benchmark's vectors average 269.9. Because a
-hex digit sum is congruent to its value modulo 15, every layer's step count is a multiple of 15.
+expectation over the distribution of C, `scripts/expected-steps.py`). The earlier figures in the
+thread, 262.5 steps (bernalli, post 2) and 2,092.5 calls (andreolf, post 3), treat the three checksum
+digits as uniform; they are not (C lies near 240, so its top digit is 0 or 1). Post 5
+(siriusthemaster, 2026-12-16) gives the exact 2,124.9 and names that cause. The 224 honest layer
+values of this benchmark's vectors average 269.9. Because a hex digit sum is congruent to its value
+modulo 15, every layer's step count is a multiple of 15.
 
 `gobench/slh` is an independent counting verifier for the two 128s sets. It accepts every honest
 vector that circl accepts and reports the per-layer steps of every vector; the vector file records
@@ -129,7 +152,7 @@ published vectors, reproducible with `bin/vecgen -honest 0 -ground 1 -bits 16` o
 | none (16 honest vectors per set) | 195 to 360 | 2,025 to 2,250 (median 2,137.5) | 53 to 59 % |
 | 2^16 (smoke test) | 375 to 390 | 2,895 | 76 % |
 | 2^24 (upper end of the 2^20 to 2^24 per layer suggested in the thread by bernalli) | 405 | 3,090 | 81 % |
-| **2^30 (published vectors)** | **420 on all 7 layers** | **3,195** (SHAKE: 3,194, 3,194, 3,194, 3,209) | **84 %** |
+| **2^30 (published vectors)** | **420 on all 7 layers** (SHAKE g02: one layer 435) | **3,195** (SHAKE: 3,194, 3,194, 3,209, 3,194) | **84 %** |
 | 2^128 per layer | 510 | 3,825 | 100 % |
 
 At 2^30 a SHA2 signature took about 2 min 50 s and a SHAKE signature about 9 min on 20 hardware
@@ -232,10 +255,17 @@ Not yet run. This is the machine the bundle was made for (`run.sh` from a live U
 - Library calls, not a node: no EVM, no gas metering, no block context, no state access; per-call
   overhead of a real `CALL` to a precompile is not included, and the same holds for ECRECOVER, so it
   cancels in the ratio only to the extent it is equal.
+- One laptop CPU so far: an Intel Core i7-12700H (Alder Lake, P-core, turbo on, thermally limited
+  in a laptop chassis), not validator server hardware. Ratios to ECRECOVER differ between CPUs: the
+  thread's three machines give 10,800 to 52,200 gas for the same library (RustCrypto SHA2-128s).
+- The compiler is not the node's. A Shibarium release (`third_party/bor/Makefile`,
+  `third_party/bor/.goreleaser.yml`) builds with Go 1.22.1 and the gcc of `goreleaser-cross:v1.22.1`
+  against glibc; here Go 1.22.12, gcc 13.3.0 and musl. cgo and the libsecp256k1 source are the
+  node's, but libsecp256k1's speed depends on the C compiler, so a node's `0x01` may differ somewhat.
 - Go's garbage collector runs normally (the precompiles allocate as they do in a node), which adds
   some spread; medians are used for that reason.
-- "Worst measured" is the slowest vector of this set, not a proven maximum. The ceiling column is a
-  linear extrapolation from the measured vectors to a hash count no signature reaches.
+- "Slowest measured" is the slowest vector of this set, not a proven maximum. The ceiling column is
+  a linear extrapolation from the measured vectors to a hash count no signature reaches.
 - Hash calls are counted in the thread's convention (H_msg = 2 for SHA2). Time does not follow
   calls exactly: T_len (560 bytes) costs more than F; the fit absorbs this into its constant.
 - The no-SHA-NI numbers on a SHA-NI machine (`--emulate-no-sha-ni`) switch Go's SHA-256 to its AVX2
@@ -257,9 +287,12 @@ Atom-class CPUs before Goldmont; AMD has had SHA-NI since Zen (2017). `grep -m1 
 on the Linux you have, or build them yourself.
 
 **What it needs:** Linux on x86-64 with bash, coreutils, util-linux (`lscpu`, `taskset`) and
-python3; a plain Ubuntu live system has all of them. No network, no root, no installation. Close
-other programs that use the CPU; a laptop should be on mains power. A run takes a few minutes and
-writes a few MB.
+python3 and xz; a plain Ubuntu live system has all of them. No network, no root, no installation.
+Unpack the archive on a Linux file system (your home folder, not a FAT-formatted stick, whose files
+cannot be executed). Close other programs that use the CPU; a laptop should be on mains power. A
+run takes a few minutes (on the i7-12700H 20 s of warm-up and about 22 s per pass, so 1.5 minutes
+for three passes; an older CPU takes longer) and writes one xz-compressed result file of under 1 MB
+per three passes (11 to 15 MB of text for three passes, up to about 40 MB for eight).
 
 **With the published binaries** (the release archive `slhdsa-bench-pack-<date>-<commit>.tar.gz`):
 
@@ -267,32 +300,38 @@ writes a few MB.
     tar xzf slhdsa-bench-pack-*.tar.gz && cd slhdsa-bench-pack-*/
     bash run.sh
 
-`run.sh` checks every file of the archive against `SHA256SUMS` before it starts (a mismatch is
-reported and marked in the result), detects the CPU model and `sha_ni`, pins itself to one
-performance core, runs this project's vectors and the andreolf worst-case pairs until the medians
-are stable, and ends with one line to copy, for example:
+`run.sh` checks every file of the archive against `SHA256SUMS` before anything runs. If a file
+differs it names the files and stops (exit 1); `--allow-modified` runs modified files on purpose
+and marks the result `NOT VALID`. It then detects the CPU model and `sha_ni`, pins its timing
+thread to one performance core, runs this project's vectors and the andreolf worst-case pairs until
+the medians are stable, and ends with one line to copy, for example:
 
-    slhdsa-bench-pack <commit> | <CPU model> | sha_ni no | ECRECOVER: bor 0x01 <t> us, thread libsecp256k1 0.6 <t> us | SLH-DSA-SHA2-128s bor 0x0115: median <t> us, worst <t> us (<vector>, <calls> calls), andreolf-worst max <t> us | gas vs bor ECRECOVER: median <g>, worst <g> | gas vs thread ECRECOVER: median <g>, worst <g> | Polygon price 41,012 | <n> passes, spread <s>%
+    slhdsa-bench-pack <commit> | <CPU model> | sha_ni no | ECRECOVER: bor 0x01 <t> us, thread libsecp256k1 0.6 <t> us | SLH-DSA-SHA2-128s bor 0x0115: median <t> us, slowest measured <t> us (<vector>, <calls> calls), andreolf-worst max <t> us | gas vs bor ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | gas vs thread ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | Polygon price 41,012 | <n> passes, spread <s>%
 
-The raw timings and the machine state (CPU model and flags, kernel version, governor, turbo,
-throttle counters, load; no hostname, user name or path) are in `results/<cpu>-<time>.txt`; send
-that file with the line. `python3 scripts/evaluate.py results/<file>` prints the full gas tables.
-Options: `bash run.sh --help`.
+The line ends with `NOT STABLE` if the per-pass medians never agreed within 2 %, with the clock
+source if it is not `tsc`, and with `NOT VALID` after a self-check failure or a modified file.
+The raw timings and the machine state (CPU model and flags, kernel version, clock source, governor,
+turbo, frequency and throttle counters after every program, load; no hostname, user name or path)
+are in `results/<cpu>-<time>.txt.xz`; send that file with the line.
+`python3 scripts/evaluate.py results/<file>` prints the full gas tables. Options: `bash run.sh --help`.
 
 **Building the binaries yourself** (instead of trusting ours): Linux x86-64, Go 1.22.12, Rust
 1.99.1 with the target `x86_64-unknown-linux-musl`, gcc and musl-gcc (Ubuntu 24.04: `gcc`,
 `musl-tools`); the binaries link musl statically, not glibc. Go modules and Rust crates are
 vendored, so the build itself needs no network.
 
-    git clone <this repository> && cd slhdsa-bench-pack && git checkout <commit>
+    git clone https://github.com/N0CLU3N00B/pq-precompile-bench && cd pq-precompile-bench && git checkout <commit>
     rustup toolchain install 1.99.1 && rustup target add x86_64-unknown-linux-musl --toolchain 1.99.1
     PATH=/path/to/go1.22.12/bin:$PATH RUSTUP_TOOLCHAIN=1.99.1 scripts/build.sh
-    sha256sum -c bin/SHA256SUMS && bash run.sh
+    bash run.sh
 
-`scripts/build.sh` writes `bin/SHA256SUMS`; with the toolchain versions it names (Go 1.22.12,
-Rust 1.99.1, Ubuntu 24.04's gcc-13 13.3.0-6ubuntu2~24.04.2, binutils 2.42-4ubuntu2.12, musl
-1.2.4-2) the binaries are identical to ours, byte for byte (`git diff --no-index` of the two
-`SHA256SUMS`). Other package versions build working binaries with other bytes: an Ubuntu gcc or
+`scripts/build.sh` writes `bin/SHA256SUMS` and compares it with `release/SHA256SUMS`, the tracked
+hashes of the published binaries, saying whether they are identical. With the toolchain versions it
+names (Go 1.22.12, Rust 1.99.1, Ubuntu 24.04's gcc-13 13.3.0-6ubuntu2~24.04.2, binutils
+2.42-4ubuntu2.12, musl 1.2.4-2) they are, byte for byte. The Go builds use an empty module cache
+of their own (`build/empty-gomodcache`, no proxy): Go would otherwise embed a hash for every
+dependency whose download happens to be in the builder's module cache, and the bytes would depend on
+what the machine fetched before. Other package versions build working binaries with other bytes: an Ubuntu gcc or
 binutils update alone changes them, and `apt --snapshot <date>` (Ubuntu's snapshot archive)
 installs the versions of a past date. `scripts/check-binaries.sh` then shows that the binaries are
 static, baseline x86-64 and use SHA-NI or AVX-512 only behind CPUID checks; with
@@ -303,7 +342,9 @@ Other maintenance commands:
 
     scripts/make-vectors.sh          # regenerates vectors/pq-vectors.txt (about an hour on 20 threads)
     bin/vecimport -in vectors/glaux-fips205-evm-bench/pure-empty.jsonl -out vectors/andreolf-sha2-128s.txt
-    scripts/make-bundle.sh           # the release archive and its .sha256 (needs a clean checkout)
+    SOURCE_URL=https://github.com/N0CLU3N00B/pq-precompile-bench scripts/make-bundle.sh
+                                     # the release archive and its .sha256 (needs a clean checkout,
+                                     # binaries equal to release/SHA256SUMS, and the source URL)
     cd gobench && go test ./slh/     # counting verifier against circl, grinder against the verifier
 
 ## Layout

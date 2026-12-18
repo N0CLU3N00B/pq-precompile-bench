@@ -30,7 +30,21 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto/secp256k1"
 	"golang.org/x/crypto/sha3"
+	"golang.org/x/sys/unix"
 )
+
+// pinThread locks the calling goroutine to its OS thread and pins only that
+// thread to cpu (cpu < 0: no pinning), as pqbench does: Go's other threads
+// stay free to run elsewhere instead of preempting the timed cgo calls.
+func pinThread(cpu int) error {
+	runtime.LockOSThread()
+	if cpu < 0 {
+		return nil
+	}
+	var set unix.CPUSet
+	set.Set(cpu)
+	return unix.SchedSetaffinity(0, &set) // 0: the calling thread
+}
 
 const impl = "thread-libsecp256k1"
 
@@ -56,11 +70,16 @@ func main() {
 	samples := flag.Int("samples", 500, "timed calls = samples x 10, over 100 inputs")
 	pass := flag.Int("pass", 1, "pass number written into the S lines")
 	tag := flag.String("tag", "first", "label written into the S lines (first, last)")
+	cpu := flag.Int("cpu", -1, "pin the timing thread (only it) to this CPU; -1: no pinning")
 	flag.Parse()
+	if err := pinThread(*cpu); err != nil {
+		fail("pin the timing thread to CPU %d: %v", *cpu, err)
+	}
 
 	w := bufio.NewWriterSize(os.Stdout, 1<<20)
 	defer w.Flush()
-	fmt.Fprintf(w, "I ecrbench go=%s impl=%s go-ethereum=v1.17.11 libsecp256k1=0.6.1-dev\n", runtime.Version(), impl)
+	fmt.Fprintf(w, "I ecrbench go=%s impl=%s go-ethereum=v1.17.11 libsecp256k1=0.6.1-dev gomaxprocs=%d timing_thread_cpu=%d\n",
+		runtime.Version(), impl, runtime.GOMAXPROCS(0), *cpu)
 
 	// 100 deterministic keys and message hashes (the thread uses 100 random ones).
 	seed := sha3.NewShake256()

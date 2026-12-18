@@ -69,6 +69,7 @@ class Result:
         self.by_pass = defaultdict(list)  # (impl, set, kind, id, pass) -> [ns]
         self.calls = {}  # (set, id) -> hash calls
         self.batches = defaultdict(list)  # (impl, set) -> [ns per call]
+        self.batches_by_pass = defaultdict(list)  # (impl, set, pass) -> [ns per call]
         with open_text(path) as f:
             for line in f:
                 p = line.rstrip("\n").split(" ")
@@ -82,10 +83,14 @@ class Result:
                 elif tag == "B":
                     _, ps, impl, st, kind, vid, n, ns = p
                     self.batches[(impl, st)].append(int(ns) / int(n))
+                    self.batches_by_pass[(impl, st, int(ps))].append(int(ns) / int(n))
                 elif tag == "C" and p[-1] != "ok":
                     self.fails.append(line.strip())
                 elif tag == "H":
-                    self.meta[p[1]] = " ".join(p[2:])
+                    if p[1] in ("vectors_sha256", "binary_sha256", "step"):
+                        self.meta.setdefault(p[1], []).append(" ".join(p[2:]))  # several lines
+                    else:
+                        self.meta[p[1]] = " ".join(p[2:])
                 elif tag == "L":
                     k, _, v = " ".join(p[1:]).partition(":")
                     self.lscpu[k.strip()] = v.strip()
@@ -104,6 +109,23 @@ class Result:
     def pass_median(self, pred, ps):
         v = [ns for k, l in self.by_pass.items() if k[4] == ps and pred(*k[:4]) for ns in l]
         return statistics.median(v) if v else None
+
+    def row_spread(self, impl, st):
+        """Spread (max - min) / min of the per-pass medians: valid median and slowest vector (batches: median)."""
+        ps = self.passes()
+        if len(ps) < 2:
+            return None
+        if (impl, st) in self.batches:
+            m = [statistics.median(self.batches_by_pass[(impl, st, p)]) for p in ps if (impl, st, p) in self.batches_by_pass]
+            return ((max(m) - min(m)) / min(m),) if len(m) > 1 else None
+        _, (wk, wid, _), _, _ = self.stats(impl, st)
+        out = []
+        for pred in (lambda i, s, k, v: i == impl and s == st and k in VALID_KINDS,
+                     lambda i, s, k, v: i == impl and s == st and v == wid):
+            m = [x for x in (self.pass_median(pred, p) for p in ps) if x is not None]
+            if len(m) > 1:
+                out.append((max(m) - min(m)) / min(m))
+        return tuple(out) or None
 
     def impls(self):
         keys = {(impl, st) for (impl, st, _, _) in self.samples if st != "ecrecover"} | set(self.batches)
@@ -150,16 +172,18 @@ def fmt_gas(g):
 def table(r, w, ecr, label):
     w(f"Implied gas against {label} (t = {fmt_us(ecr)} µs, 1 µs = {gas(1000, ecr):,.1f} gas):")
     w("")
-    w("| Set | Precompile, current price (32-byte msg) | Implementation | Median µs | Median gas | Worst measured µs (vector, calls) | Worst gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price |")
-    w("|---|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    w("| Set | Precompile, current price (32-byte msg) | Implementation | Median µs | Median gas | Slowest measured µs (vector, calls) | Slowest measured gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price | Spread over passes (median / slowest) |")
+    w("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for impl, st in r.impls():
         addr, price, src = PRICES.get(st, ("-", None, ""))
         price_s = f"{addr}: {price:,} ({src})" if price else f"{addr} ({src})"
+        rs = r.row_spread(impl, st)
+        spread_s = " / ".join(f"{x:.1%}" for x in rs) if rs else "-"
         if (impl, st) in r.batches:
             t = statistics.median(r.batches[(impl, st)])
             g = gas(t, ecr)
             ratio = f"{g / price:,.2f}" if price else "-"
-            w(f"| {st} | {price_s} | {impl} | {t / 1000:,.3f} | {g:,.1f} | - | - | - | - | {ratio} |")
+            w(f"| {st} | {price_s} | {impl} | {t / 1000:,.3f} | {g:,.1f} | - | - | - | - | {ratio} | {spread_s} |")
             continue
         med, (wk, wid, wt), tc, _ = r.stats(impl, st)
         wcalls = r.calls.get((st, wid))
@@ -169,7 +193,10 @@ def table(r, w, ecr, label):
             ratio = f"{gas(tc, ecr) / price:,.2f}" if price else "-"
         else:
             ceil_s, ceil_g, ratio = "-", "-", (f"{gas(wt, ecr) / price:,.2f} (worst)" if price else "-")
-        w(f"| {st} | {price_s} | {impl} | {fmt_us(med)} | {fmt_gas(gas(med, ecr))} | {worst_s} | {fmt_gas(gas(wt, ecr))} | {ceil_s} | {ceil_g} | {ratio} |")
+        w(f"| {st} | {price_s} | {impl} | {fmt_us(med)} | {fmt_gas(gas(med, ecr))} | {worst_s} | {fmt_gas(gas(wt, ecr))} | {ceil_s} | {ceil_g} | {ratio} | {spread_s} |")
+    w("")
+    w(f"The stability rule of run.sh covers the four series of the summary line (limit {STABLE_LIMIT:.0%}); "
+      "the last column shows every row's own spread of the per-pass medians.")
     w("")
 
 
@@ -260,26 +287,36 @@ def line(path):
     r = Result(path)
     m = r.meta
     impl, st = "bor-0x0115", "slh-sha2-128s"
-    med, (wk, wid, wt), _, per_vec = r.stats(impl, st)
+    med, (wk, wid, wt), tc, per_vec = r.stats(impl, st)
     aw = [t for (k, v), t in per_vec.items() if k == "andreolf-worst"]
     sha = m.get("flag_sha_ni", "?") + (" (SHA-NI code paths off)" if m.get("emulate_no_sha_ni") == "1" else "")
     price = PRICES[st][1]
+
+    def gas_part(name, ecr):
+        return (f"gas vs {name} ECRECOVER: median {fmt_gas(gas(med, ecr))}, slowest measured {fmt_gas(gas(wt, ecr))}, "
+                f"ceiling (extrapolated, {CEILING[st]:,} calls) {fmt_gas(gas(tc, ecr))}")
+
     parts = [
         f"slhdsa-bench-pack {m.get('pack_version', '?')}",
         m.get("cpu_model", "?"),
         f"sha_ni {sha}",
         f"ECRECOVER: bor 0x01 {fmt_us(r.ecr)} us" + (f", thread libsecp256k1 0.6 {fmt_us(r.ecr_thread)} us" if r.ecr_thread else ""),
-        f"SLH-DSA-SHA2-128s bor 0x0115: median {fmt_us(med)} us, worst {fmt_us(wt)} us ({wk} {wid}, {r.calls[(st, wid)]:,} calls)"
+        f"SLH-DSA-SHA2-128s bor 0x0115: median {fmt_us(med)} us, slowest measured {fmt_us(wt)} us ({wk} {wid}, {r.calls[(st, wid)]:,} calls)"
         + (f", andreolf-worst max {fmt_us(max(aw))} us" if aw else ""),
-        f"gas vs bor ECRECOVER: median {fmt_gas(gas(med, r.ecr))}, worst {fmt_gas(gas(wt, r.ecr))}",
+        gas_part("bor", r.ecr),
     ]
     if r.ecr_thread:
-        parts.append(f"gas vs thread ECRECOVER: median {fmt_gas(gas(med, r.ecr_thread))}, worst {fmt_gas(gas(wt, r.ecr_thread))}")
+        parts.append(gas_part("thread", r.ecr_thread))
     parts.append(f"Polygon price {price:,}")
     s = stability(r)
     parts.append(f"{len(r.passes())} passes, spread {s[0]:.1%}" if s else f"{len(r.passes())} pass")
-    if r.fails or m.get("bundle_sha256", "").startswith("MISMATCH"):
-        parts.append("NOT VALID: self-check failure or checksum mismatch")
+    if not s or s[0] > STABLE_LIMIT or m.get("stable") == "no":
+        parts.append(f"NOT STABLE (per-pass medians differ by more than {STABLE_LIMIT:.0%} or only one pass)")
+    cs = m.get("clocksource")
+    if cs and cs != "tsc":
+        parts.append(f"clock source {cs} (not tsc: gas figures low)")
+    if r.fails or m.get("bundle_sha256", "").startswith("MISMATCH") or m.get("allow_modified") == "1":
+        parts.append("NOT VALID: self-check failure or files differ from the published ones")
     return " | ".join(parts)
 
 

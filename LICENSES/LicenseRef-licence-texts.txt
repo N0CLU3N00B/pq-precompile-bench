@@ -1,5 +1,5 @@
 The files under third_party/licenses/ are licence and copyright texts of the
 toolchains' runtime libraries (Go standard library, Rust standard library,
-GNU C Library, libgcc), copied unchanged from the build machine by
+musl C library, libgcc), copied unchanged from the build machine by
 scripts/collect-licenses.sh. Each file states its own terms; this project
 claims no rights in them.

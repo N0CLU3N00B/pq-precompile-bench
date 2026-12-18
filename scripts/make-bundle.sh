@@ -8,8 +8,19 @@
 # SHA256SUMS at the top over every file. The source is not in this archive;
 # it is this repository at the commit named in BUNDLE-COMMIT.txt.
 #
-# Usage: [SOURCE_URL=https://...] scripts/make-bundle.sh [output dir, default dist]
+# Usage: SOURCE_URL=https://github.com/N0CLU3N00B/pq-precompile-bench scripts/make-bundle.sh [output dir, default dist]
+#
+# SOURCE_URL is required: the archive holds LGPL-3.0 binaries (pqbench: bor;
+# ecrbench: go-ethereum's common/math) and an MPL-2.0 module without their
+# source, so BUNDLE-COMMIT.txt must say where that source is. Without it the
+# script refuses.
 set -euo pipefail
+[ -n "${SOURCE_URL:-}" ] || {
+  echo "make-bundle: SOURCE_URL is not set. A bundle must name the public repository that holds the source of its" >&2
+  echo "  LGPL binaries: SOURCE_URL=https://github.com/N0CLU3N00B/pq-precompile-bench scripts/make-bundle.sh" >&2
+  exit 1
+}
+case $SOURCE_URL in https://*) ;; *) echo "make-bundle: SOURCE_URL must be an https:// URL, not '$SOURCE_URL'" >&2; exit 1 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 outdir=${1:-$root/dist}
 mkdir -p "$outdir"
@@ -17,6 +28,11 @@ outdir=$(cd "$outdir" && pwd)
 
 cd "$root"
 (cd bin && sha256sum -c SHA256SUMS --quiet)
+# The binaries must be the published ones (release/SHA256SUMS, tracked).
+diff -q release/SHA256SUMS bin/SHA256SUMS >/dev/null || {
+  echo "make-bundle: bin/SHA256SUMS differs from release/SHA256SUMS; rebuild (scripts/build.sh) or update and commit release/SHA256SUMS" >&2
+  exit 1
+}
 commit=$(git rev-parse HEAD)
 dirty=$(git status --porcelain --untracked-files=no -- . ':!bin' | wc -l)
 [ "$dirty" = 0 ] || { echo "make-bundle: uncommitted changes; commit first" >&2; exit 1; }
@@ -41,13 +57,13 @@ cp -r bin "$stage/$name/bin"
 # vecgen and vecimport only make the vector files; a run does not need them.
 rm -f "$stage/$name/bin/vecgen" "$stage/$name/bin/vecimport"
 (cd "$stage/$name/bin" && grep -v -e ' vecgen$' -e ' vecimport$' SHA256SUMS > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
-# SOURCE_URL: the public repository, once there is one (a release bundle should name it).
-printf 'slhdsa-bench-pack bundle\nsource commit %s\n%sbinaries built by scripts/build.sh at that commit\nThe complete source of the binaries (third_party/bor, third_party/go-ethereum-v1.17.11, gobench,\necrbench, rustbench with their vendor trees, build scripts) is the repository at that commit; this\narchive holds only what a run needs and the licence files.\n' \
-  "$commit" "${SOURCE_URL:+source repository $SOURCE_URL
-}" > "$stage/$name/BUNDLE-COMMIT.txt"
-# SHA256SUMS at the top: every file of the bundle (run.sh checks them all).
-(cd "$stage/$name" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
-# Fixed owner, mode and time stamps, sorted entries: the same inputs give the same archive.
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" \
+printf 'slhdsa-bench-pack bundle\nsource commit %s\nsource repository %s\nbinaries built by scripts/build.sh at that commit\nThe complete source of the binaries (third_party/bor, third_party/go-ethereum-v1.17.11, gobench,\necrbench, rustbench with their vendor trees, build scripts) is that repository at that commit; this\narchive holds only what a run needs and the licence files.\n' \
+  "$commit" "$SOURCE_URL" > "$stage/$name/BUNDLE-COMMIT.txt"
+# SHA256SUMS at the top: every file of the bundle except itself, bin/SHA256SUMS
+# included (run.sh checks them all).
+(cd "$stage/$name" && find . -type f ! -path ./SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
+# Fixed owner, mode, time stamps and sorted entries: the same inputs give the
+# same archive whatever the packer's umask.
+tar --sort=name --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX,go-w --mtime="@$(git log -1 --format=%ct)" \
   -C "$stage" -cf - "$name" | gzip -9n > "$outdir/$name.tar.gz"
 (cd "$outdir" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")

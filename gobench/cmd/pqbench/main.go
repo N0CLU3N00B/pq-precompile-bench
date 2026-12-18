@@ -36,7 +36,23 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/secp256k1"
 	"golang.org/x/crypto/sha3"
+	"golang.org/x/sys/unix"
 )
+
+// pinThread locks the calling goroutine to its OS thread and pins only that
+// thread to cpu (cpu < 0: no pinning). The process stays unpinned, so Go's
+// other threads (sysmon, which retakes the P during long cgo calls, and the
+// garbage collector) run on other CPUs, as in a node, instead of preempting
+// the timed calls on the one pinned CPU.
+func pinThread(cpu int) error {
+	runtime.LockOSThread()
+	if cpu < 0 {
+		return nil
+	}
+	var set unix.CPUSet
+	set.Set(cpu)
+	return unix.SchedSetaffinity(0, &set) // 0: the calling thread
+}
 
 type vector struct {
 	set, kind, id, calls string
@@ -134,11 +150,15 @@ func main() {
 	pass := flag.Int("pass", 1, "pass number written into the S lines")
 	warmup := flag.Duration("warmup", 0, "busy ECRECOVER loop before timing")
 	only := flag.String("only", "", "comma list of impls to time (default all)")
+	cpu := flag.Int("cpu", -1, "pin the timing thread (only it) to this CPU; -1: no pinning")
 	flag.Parse()
+	if err := pinThread(*cpu); err != nil {
+		fail("pin the timing thread to CPU %d: %v", *cpu, err)
+	}
 
 	w := bufio.NewWriterSize(os.Stdout, 1<<20)
 	defer w.Flush()
-	fmt.Fprintf(w, "I pqbench go=%s gomaxprocs=%d godebug=%q\n", runtime.Version(), runtime.GOMAXPROCS(0), os.Getenv("GODEBUG"))
+	fmt.Fprintf(w, "I pqbench go=%s gomaxprocs=%d godebug=%q timing_thread_cpu=%d\n", runtime.Version(), runtime.GOMAXPROCS(0), os.Getenv("GODEBUG"), *cpu)
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, d := range bi.Deps {
 			if strings.Contains(d.Path, "circl") || strings.Contains(d.Path, "go-ethereum") || d.Path == "golang.org/x/crypto" {

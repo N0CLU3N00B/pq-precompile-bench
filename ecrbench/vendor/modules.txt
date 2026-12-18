@@ -11,4 +11,5 @@ golang.org/x/crypto/sha3
 # golang.org/x/sys v0.28.0
 ## explicit; go 1.18
 golang.org/x/sys/cpu
+golang.org/x/sys/unix
 # github.com/ethereum/go-ethereum => ../third_party/go-ethereum-v1.17.11

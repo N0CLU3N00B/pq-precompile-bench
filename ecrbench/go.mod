@@ -10,6 +10,6 @@ require (
 	golang.org/x/crypto v0.30.0
 )
 
-require golang.org/x/sys v0.28.0 // indirect
+require golang.org/x/sys v0.28.0
 
 replace github.com/ethereum/go-ethereum => ../third_party/go-ethereum-v1.17.11

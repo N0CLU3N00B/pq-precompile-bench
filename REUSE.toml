@@ -4,7 +4,7 @@ SPDX-PackageComment = "Benchmark of post-quantum signature precompiles; own file
 
 # Own data files that cannot carry a header.
 [[annotations]]
-path = ["vectors/**", "results/**", "rustbench/Cargo.lock", "gobench/go.sum", "ecrbench/go.sum"]
+path = ["vectors/**", "results/**", "release/**", "rustbench/Cargo.lock", "gobench/go.sum", "ecrbench/go.sum"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Alex (Stoney)"
 SPDX-License-Identifier = "Apache-2.0"
@@ -26,13 +26,13 @@ SPDX-FileCopyrightText = "2026 Alex (Stoney)"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["gobench/vendor/github.com/cloudflare/circl/**", "gobench/vendor/golang.org/x/**", "ecrbench/vendor/golang.org/x/**", "gobench/vendor/github.com/bits-and-blooms/**", "gobench/vendor/github.com/holiman/**", "gobench/vendor/github.com/mmcloughlin/**", "gobench/vendor/github.com/shirou/**", "gobench/vendor/github.com/tklauser/go-sysconf/**", "gobench/vendor/rsc.io/**", "gobench/vendor/github.com/go-ole/**", "gobench/vendor/github.com/yusufpapurcu/**"]
+path = ["gobench/vendor/github.com/cloudflare/circl/**", "gobench/vendor/golang.org/x/**", "ecrbench/vendor/golang.org/x/**", "gobench/vendor/github.com/bits-and-blooms/**", "gobench/vendor/github.com/holiman/**", "gobench/vendor/github.com/mmcloughlin/**", "gobench/vendor/github.com/shirou/**", "gobench/vendor/github.com/tklauser/go-sysconf/**", "gobench/vendor/rsc.io/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = ["gobench/vendor/github.com/BurntSushi/**"]
+path = ["gobench/vendor/github.com/BurntSushi/**", "gobench/vendor/github.com/go-ole/**", "gobench/vendor/github.com/yusufpapurcu/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "The authors of each vendored module (see its licence file)"
 SPDX-License-Identifier = "MIT"
@@ -50,7 +50,8 @@ SPDX-FileCopyrightText = "The authors of each vendored module (see its licence f
 SPDX-License-Identifier = "MPL-2.0"
 
 # Vendored by go mod vendor for bor's non-cgo build only (not linked into the
-# cgo binaries); their modules' LICENSE files are not part of the vendored packages.
+# cgo binaries); each module's LICENSE is vendored with it
+# (btcsuite/btcd/btcec/v2/LICENSE, decred/dcrd/dcrec/secp256k1/v4/LICENSE).
 [[annotations]]
 path = ["gobench/vendor/github.com/btcsuite/**"]
 precedence = "closest"
@@ -68,6 +69,14 @@ path = ["rustbench/vendor/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "The authors of each vendored crate (see its licence files)"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# unicode-ident's Cargo.toml: "(MIT OR Apache-2.0) AND Unicode-3.0" (its
+# LICENSE-UNICODE is vendored with it). Not linked into a binary.
+[[annotations]]
+path = ["rustbench/vendor/unicode-ident-1.0.27/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "David Tolnay; Unicode, Inc."
+SPDX-License-Identifier = "(MIT OR Apache-2.0) AND Unicode-3.0"
 
 # A CI script of zerocopy that holds SPDX-like strings inside shell quoting.
 # After rustbench/vendor/**: of several matching annotations the last one applies.

@@ -23,7 +23,7 @@ unless the last column says otherwise; their licence texts are in the places nam
 | go-ethereum `crypto/secp256k1` Go wrapper | v1.17.11 | BSD-3-Clause | `third_party/go-ethereum-v1.17.11/crypto/secp256k1/LICENSE`; provenance `third_party/go-ethereum-v1.17.11/PROVENANCE.md` |
 | libsecp256k1 (C, bundled in it) | 0.6.1-dev, as in go-ethereum v1.17.11 | MIT | `third_party/go-ethereum-v1.17.11/crypto/secp256k1/libsecp256k1/COPYING` |
 | go-ethereum `common/math` | v1.17.11 | LGPL-3.0-or-later | `third_party/go-ethereum-v1.17.11/` (`COPYING.LESSER`, `COPYING`) |
-| golang.org/x/crypto (sha3), golang.org/x/sys (cpu) | v0.30.0, v0.28.0 | BSD-3-Clause | `ecrbench/vendor/golang.org/x/*/LICENSE`, `PATENTS` |
+| golang.org/x/crypto (sha3), golang.org/x/sys (cpu, unix) | v0.30.0, v0.28.0 | BSD-3-Clause | `ecrbench/vendor/golang.org/x/*/LICENSE`, `PATENTS` |
 | Go standard library and runtime, musl, GCC runtime | as for `pqbench` below | as below | as below |
 
 `ecrbench` is a "Combined Work" with go-ethereum's LGPL code in the sense of section 4 of the GNU
@@ -71,7 +71,9 @@ binaries (only upstream test and build files inside `third_party/bor`).
 
 `pqbench`, `vecgen` and `vecimport` are also a "Combined Work" with bor, and `ecrbench` with
 go-ethereum's `common/math`, under section 4 of the GNU LGPL v3 (statically linked). A binary
-release meets that section with this repository at the release's commit: the licence notice
+release meets that section with this repository at the release's commit, which the archive names
+in `BUNDLE-COMMIT.txt` (commit and repository URL; `scripts/make-bundle.sh` refuses to pack an
+archive without the URL): the licence notice
 (`LICENSES/LGPL-3.0-or-later.txt`, `third_party/bor/COPYING`,
 `third_party/go-ethereum-v1.17.11/COPYING`), the complete source of the libraries and of the
 harness (`third_party/bor/`, `third_party/go-ethereum-v1.17.11/`, `gobench/`, `ecrbench/`), and
