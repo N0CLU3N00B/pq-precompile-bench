@@ -23,7 +23,7 @@
 # they never do.
 #
 # The result file records: date (UTC), kernel release, lscpu, the pinned
-# CPU's flags (sha_ni, avx2, avx512f), core type on hybrid CPUs, clock source,
+# CPU's microcode revision and flags (sha_ni, avx2, avx512f), core type on hybrid CPUs, clock source,
 # frequency governor, scaling driver, turbo state, energy-performance
 # preference, and after every program the time, the CPU's frequency and its
 # thermal-throttle counters; the SHA-256 of the binaries and vectors used. It
@@ -81,6 +81,19 @@ elif bad=$(cd "$sumdir" && sha256sum -c --quiet SHA256SUMS 2>&1); then
   sums="ok (all $(wc -l < "$sumdir/SHA256SUMS") files of $what)"
 else
   sums="MISMATCH ($what)"
+fi
+# Files SHA256SUMS does not list (outside results/, which run.sh writes to): a
+# planted scripts/statistics.py, or an older copy unpacked underneath, would
+# otherwise run unchecked. In a checkout only bin/ is checked this way.
+if [ -r "$sumdir/SHA256SUMS" ]; then
+  extra=$(cd "$sumdir" && comm -23 \
+    <(find . \( -path ./results -o -path '*/__pycache__' \) -prune -o \( -type f -o -type l \) -print | sed 's|^\./||' | grep -vx SHA256SUMS | LC_ALL=C sort) \
+    <(sed 's/^[0-9a-f]\{64\}  //' SHA256SUMS | LC_ALL=C sort)) || extra="(the file listing failed)"
+  if [ -n "$extra" ]; then
+    sums="MISMATCH ($what: files not in SHA256SUMS)"
+    bad="${bad:+$bad
+}$(printf '%s\n' "$extra" | sed 's/$/: not in SHA256SUMS/')"
+  fi
 fi
 case $sums in MISMATCH*)
   echo "run.sh: checksum check failed, these files differ from the published ones:" >&2
@@ -173,6 +186,7 @@ fi
   echo "H pack_version $version"
   echo "H kernel $(uname -srm)"
   echo "H cpu_model $model"
+  echo "H microcode $(awk -F': *' -v c="$cpu" '$1~/^processor/ {p=$2} p==c && $1~/^microcode/ {print $2; exit}' /proc/cpuinfo)"
   echo "H pinned_cpu $cpu"
   echo "H pinning Go: timing thread only (process unpinned); Rust: process (single-threaded)"
   echo "H core_type $core_type"
@@ -223,7 +237,7 @@ while :; do
   [ "$p" -ge "$passes" ] || continue
   command -v python3 >/dev/null || { echo "run.sh: python3 not found; no stability check, $p passes"; break; }
   where="stability check"
-  if [ "$p" -ge 2 ] && spread=$(python3 "$root/scripts/evaluate.py" --stable "$out"); then
+  if [ "$p" -ge 2 ] && spread=$(python3 -I "$root/scripts/evaluate.py" --stable "$out"); then
     echo "run.sh: stable: $spread"; stable=yes; break
   fi
   if [ "$p" -ge "$max_passes" ]; then
@@ -244,7 +258,7 @@ if grep -q '^C .* FAIL$' "$out"; then
 fi
 summary=
 if command -v python3 >/dev/null; then
-  summary=$(python3 "$root/scripts/evaluate.py" --line "$out")
+  summary=$(python3 -I "$root/scripts/evaluate.py" --line "$out")
   echo "R $summary" >> "$out"
 fi
 if command -v xz >/dev/null; then
@@ -257,7 +271,7 @@ if [ -n "$summary" ]; then
   echo
   echo "$summary"
   echo
-  echo "run.sh: full gas tables: python3 scripts/evaluate.py $out"
+  echo "run.sh: full gas tables: python3 -I scripts/evaluate.py $out"
 else
   echo "run.sh: python3 not found; send the result file, the summary is made from it"
 fi

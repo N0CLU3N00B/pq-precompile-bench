@@ -27,6 +27,21 @@ mkdir -p "$outdir"
 outdir=$(cd "$outdir" && pwd)
 
 cd "$root"
+# The binaries a run needs, and only those, go into the bundle: exactly the names
+# of release/SHA256SUMS (tracked) except vecgen and vecimport. A stray file in bin/
+# (an extra executable, notes) fails the build instead of shipping unchecked.
+ship=(pqbench ecrbench slhbench slhbench-soft-sha2)
+want=$(sed 's/^[0-9a-f]\{64\}  //' release/SHA256SUMS | grep -vx -e vecgen -e vecimport | LC_ALL=C sort)
+[ "$want" = "$(printf '%s\n' "${ship[@]}" | LC_ALL=C sort)" ] || {
+  echo "make-bundle: release/SHA256SUMS names other binaries than this script ships (${ship[*]}); update one of them" >&2
+  exit 1
+}
+stray=$(cd bin && find . -mindepth 1 -printf '%P\n' | grep -vx -e SHA256SUMS -e vecgen -e vecimport $(printf -- '-e %s ' "${ship[@]}") | LC_ALL=C sort || true)
+[ -z "$stray" ] || {
+  echo "make-bundle: bin/ holds files other than the binaries build.sh writes; remove them (git does not track bin/):" >&2
+  printf '%s\n' "$stray" | sed 's/^/  /' >&2
+  exit 1
+}
 (cd bin && sha256sum -c SHA256SUMS --quiet)
 # The binaries must be the published ones (release/SHA256SUMS, tracked).
 diff -q release/SHA256SUMS bin/SHA256SUMS >/dev/null || {
@@ -53,10 +68,10 @@ git archive HEAD run.sh README.md LICENSE LICENSES THIRD-PARTY-NOTICES.md vector
   ':(glob)gobench/vendor/**/LICENSE*' ':(glob)gobench/vendor/**/COPYING*' ':(glob)gobench/vendor/**/PATENTS' \
   ':(glob)ecrbench/vendor/**/LICENSE*' ':(glob)ecrbench/vendor/**/COPYING*' ':(glob)ecrbench/vendor/**/PATENTS' \
   ':(glob)rustbench/vendor/*/LICENSE*' ':(glob)rustbench/vendor/*/COPYRIGHT*' | tar -x -C "$stage/$name"
-cp -r bin "$stage/$name/bin"
-# vecgen and vecimport only make the vector files; a run does not need them.
-rm -f "$stage/$name/bin/vecgen" "$stage/$name/bin/vecimport"
-(cd "$stage/$name/bin" && grep -v -e ' vecgen$' -e ' vecimport$' SHA256SUMS > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
+# Only the listed binaries; vecgen and vecimport only make the vector files, a run does not need them.
+mkdir "$stage/$name/bin"
+for b in "${ship[@]}"; do cp -p "bin/$b" "$stage/$name/bin/$b"; done
+(cd "$stage/$name/bin" && grep -v -e ' vecgen$' -e ' vecimport$' "$root/bin/SHA256SUMS" > SHA256SUMS)
 printf 'slhdsa-bench-pack bundle\nsource commit %s\nsource repository %s\nbinaries built by scripts/build.sh at that commit\nThe complete source of the binaries (third_party/bor, third_party/go-ethereum-v1.17.11, gobench,\necrbench, rustbench with their vendor trees, build scripts) is that repository at that commit; this\narchive holds only what a run needs and the licence files.\n' \
   "$commit" "$SOURCE_URL" > "$stage/$name/BUNDLE-COMMIT.txt"
 # Exactly the scripts (files that start with #!) and the binaries in bin/ carry

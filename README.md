@@ -14,7 +14,7 @@ figures for CPUs without SHA-NI are measured on that one machine.
 It times, as plain function calls with the timing thread pinned to one core (no node, no EVM around
 them):
 
-| What | Code | Current price (32-byte message) |
+| What | Code | Price, Polygon draft (32-byte message) |
 |---|---|---|
 | ECRECOVER `0x01` (the yardstick, 3,000 gas) | bor, cgo libsecp256k1 (bor's copy, version 0.1) | 3,000 |
 | ECRECOVER as the thread times it (second yardstick) | go-ethereum v1.17.11 `crypto/secp256k1`, cgo libsecp256k1 0.6.1-dev (`ecrbench`) | 3,000 |
@@ -26,7 +26,9 @@ them):
 
 The ML-DSA-65 and SLH-DSA prices are those of Polygon's draft pull request
 [0xPolygon/bor#2516](https://github.com/0xPolygon/bor/pull/2516), ported unchanged to Shibarium's
-bor (see [third_party/PROVENANCE.md](third_party/PROVENANCE.md)).
+bor (see [third_party/PROVENANCE.md](third_party/PROVENANCE.md)). They are draft prices: no Polygon
+or Shibarium fork activates them. The code measured here is this port, not Polygon's own build
+(see Limits).
 
 ## Method
 
@@ -166,8 +168,13 @@ of the way.
 
 ## Results
 
-Raw result files: `results/*.txt.xz`; the tables below are `python3 scripts/evaluate.py results/*.xz`.
-Implied gas rounded to 100. All prices for a 32-byte message.
+Raw result files: `results/*.txt.xz`; the tables below are `python3 -I scripts/evaluate.py results/*.xz`.
+Implied gas rounded to 100. All prices for a 32-byte message; 41,012, 17,006 and 84 / 48 are the
+draft prices of Polygon's pull request. The summary lines below are quoted as their bundles
+produced them; those say "Polygon price", bundles from this version on say "Polygon draft
+price". "Ceiling ÷ price" is the extrapolated ceiling over the price for SLH-DSA, the slowest
+vector for ML-DSA ("slowest") and the median for Keccak-f ("median"), which has no
+input-dependent worst case.
 
 ### Intel Core i7-12700H (Alder Lake laptop, P-core, SHA-NI, no AVX-512), 2026-12-18 06:28 UTC
 
@@ -188,8 +195,8 @@ slowest vector); RustCrypto SHA2 is the only row above 2 %.
 | SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 45,600 / 68,800 | 66,900 / 100,700 (3,209) | 79,300 / 119,400 | - | 0.9 / 0.7 % |
 | SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 40,100 / 60,400 | 59,600 / 89,900 (3,209) | 70,900 / 106,800 | - | 1.0 / 0.9 % |
 | ML-DSA-65 `0x0113` | 17,006 | bor + circl | 4,700 / 7,100 | 4,800 / 7,200 | - | 0.28 / 0.42 (slowest) | 0.2 / 0.4 % |
-| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 50.8 / 76.5 | - | - | 0.60 / 0.91 | 0.9 % |
-| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 27.2 / 40.9 | - | - | 0.57 / 0.85 | 0.1 % |
+| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 50.8 / 76.5 | - | - | 0.60 / 0.91 (median) | 0.9 % |
+| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 27.2 / 40.9 | - | - | 0.57 / 0.85 (median) | 0.1 % |
 
 The andreolf worst-case signatures (3,075 to 3,105 calls) take at most 294.4 µs with `0x0115`
 (21,500 / 32,500 gas), a little below this project's 2^30 ground vectors (303.0 µs, 3,195 calls),
@@ -224,11 +231,13 @@ ECRECOVER medians moved by less than 0.4 %.
 
 ### Intel Core i7-8700K (Coffee Lake desktop, 2017, no SHA-NI, AVX2), 2026-12-18 15:27 UTC
 
-Measured, not emulated: a CPU without SHA-NI. Bundle `28df277cf` run as packed on a machine other
-than the laptop (all 171 files checked; the binary and vector hashes in the result file equal the
-published ones). Stable after 3 passes (spread 0.7 %), load 0.12 before the run, no throttle event,
-the pinned core sampled at 4.4 to 4.7 GHz, median 4.7 GHz, in every program (SMT on; the governor
-`powersave` with `intel_pstate`, turbo on). The summary line:
+Measured, not emulated: a CPU without SHA-NI. Run by the project's owner, Alex (Stoney), on his own
+desktop machine, with bundle `28df277cf` as packed (all 171 files checked; the binary and vector
+hashes in the result file equal the published ones). Stable after 3 passes (spread 0.7 %), load
+0.12 before the run, no throttle event, the pinned core sampled at 4.4 to 4.7 GHz, median 4.7 GHz,
+in every program (SMT on; the governor `powersave` with `intel_pstate`, turbo on). The kernel
+reported the CPU's microcode as outdated ("Old microcode: Vulnerable"; see Limits). The summary
+line:
 
     slhdsa-bench-pack 28df277cf | Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz | sha_ni no | ECRECOVER: bor 0x01 48.9 us, thread libsecp256k1 0.6 35.0 us | SLH-DSA-SHA2-128s bor 0x0115: median 646.1 us, slowest measured 942.4 us (ground g03, 3,195 calls), andreolf-worst max 916.4 us | gas vs bor ECRECOVER: median 39,600, slowest measured 57,800, ceiling (extrapolated, 3,825 calls) 68,900 | gas vs thread ECRECOVER: median 55,400, slowest measured 80,800, ceiling (extrapolated, 3,825 calls) 96,400 | Polygon price 41,012 | 3 passes, spread 0.7%
 
@@ -242,8 +251,8 @@ t(ECRECOVER): bor's `0x01` 48.9 µs (1 µs = 61.3 gas); the thread's anchor 35.0
 | SLH-DSA-SHAKE-128s | - | circl (0x0115 path) | 52,100 / 72,900 | 77,600 / 108,500 (3,209) | 92,200 / 128,900 | - | 0.2 / 0.0 % |
 | SLH-DSA-SHAKE-128s | | RustCrypto 0.2.0 | 44,200 / 61,800 | 66,100 / 92,400 (3,209) | 78,500 / 109,800 | - | 0.1 / 0.1 % |
 | ML-DSA-65 `0x0113` | 17,006 | bor + circl | 3,600 / 5,000 | 3,600 / 5,000 | - | 0.21 / 0.30 (slowest) | 4.4 / 4.6 % |
-| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 58.0 / 81.0 | - | - | 0.69 / 0.96 | 0.1 % |
-| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 31.6 / 44.2 | - | - | 0.66 / 0.92 | 0.3 % |
+| Keccak-f[1600] 24 rounds `0x0102` | 84 | bor | 58.0 / 81.0 | - | - | 0.69 / 0.96 (median) | 0.1 % |
+| Keccak-p[1600] 12 rounds `0x0102` | 48 | bor | 31.6 / 44.2 | - | - | 0.66 / 0.92 (median) | 0.3 % |
 
 The andreolf worst-case signatures take at most 916.4 µs (56,200 / 78,600 gas); the 30
 SLH-DSA-SHA2-128s vectors lie on one line `t = 21.1 µs + 288.3 ns x calls` within 0.05 %. Every
@@ -298,13 +307,24 @@ Figures from the laptop's 2026-12-18 06:28 run unless the i7-8700K or another ru
   (0.97) even with SHA-NI, and the slowest measured vectors reach 0.81 of it. bor's ECRECOVER is
   the slow one here because its libsecp256k1 copy is old; a bor that updates it makes its own
   3,000-gas yardstick 1.4 to 1.5 times faster.
-- With SHA-NI, `0x0115` at 41,012 gas covers even the extrapolated ceiling against bor's
-  ECRECOVER (26,500). On the i7-8700K, a CPU without SHA-NI, it does not: honest signatures cost
-  about the price (39,600 gas against bor's `0x01`), the slowest measured invalid ones 1.41 times it
-  (57,800), and the extrapolated ceiling 1.68 times (68,900); against the thread's anchor 55,400,
-  80,800 and 96,400 (2.35 times). The emulated run had estimated 39,900 / 58,300 / 69,500 against
-  bor's `0x01`. On this machine the price is too low for `0x0115` (circl v1.6.3) at both references;
-  one CPU does not show how far that holds for others without SHA-NI.
+- "Below parity" here means only this: the draft price buys less than the verification's time
+  cost at ECRECOVER's rate of 3,000 gas per recovery (the method, see Limits). With SHA-NI,
+  `0x0115` at the draft price of 41,012 gas is above parity even at the extrapolated ceiling
+  against bor's ECRECOVER (26,500 gas). On the i7-8700K, a CPU without SHA-NI, the three levels
+  are, as gas and as a share of the draft price:
+
+  | `0x0115` on the i7-8700K | against bor's `0x01` | against the thread's anchor |
+  |---|---:|---:|
+  | honest signatures (median) | 39,600 (0.97) | 55,400 (1.35) |
+  | invalid worst-case vectors (slowest measured) | 57,800 (1.41) | 80,800 (1.97) |
+  | extrapolated ceiling (3,825 hash calls) | 68,900 (1.68) | 96,400 (2.35) |
+
+  So on this machine `0x0115` (circl v1.6.3) is priced below ECRECOVER parity for the slowest
+  measured inputs and the extrapolated ceiling at both references, and for honest signatures
+  against the thread's anchor; honest signatures against bor's own `0x01` sit just under the
+  price. The emulated run had estimated 39,900 / 58,300 / 69,500 against bor's `0x01`. One CPU
+  does not show how far this holds for others without SHA-NI, and parity with ECRECOVER is not by
+  itself a finding about a chain's denial-of-service margin.
 - circl's SHA2-128s verification takes 1.62 times as long as RustCrypto's with SHA-NI; without
   SHA-NI 1.17 times on the i7-8700K (the emulated run had 1.49). circl hashes every call from
   scratch (two SHA-256 compressions for each F, the first being the same padded public seed every
@@ -317,12 +337,19 @@ Figures from the laptop's 2026-12-18 06:28 run unless the i7-8700K or another ru
   three passes of 2026-12-18 06:28, 12,557 in the eight of 04:51, 4,287 in the three of 01:42,
   4,337 and 4,941 in the two runs of 2026-12-16). The result file now records the frequency during
   every program and the counters after it: in both runs of 2026-12-18 with these binaries the
-  counter rose during `pqbench` and the Rust binary (sampled 4.1 to 4.6 GHz, median 4.4 to 4.5)
-  and never during the short ECRECOVER blocks (4.5 to 4.6 GHz); bor's ECRECOVER stayed at 40.9 to
-  41.0 µs in every pass. The i7-8700K desktop had no throttle event.
+  core counter rose during `pqbench` and the Rust binary (sampled 3.9 to 4.6 GHz, median 4.4 to
+  4.5) and never during the thread anchor's blocks (`ecrbench`, 4.5 to 4.6 GHz; in the 04:51 run
+  the package counter rose during four of them). bor's `0x01` is timed inside `pqbench`, at its
+  start and end, and stayed at 40.9 to 41.0 µs in every pass. Consequence: the laptop's SLH-DSA
+  programs ran at a lower sampled clock than the thread anchor, so if cycles per call are constant
+  the laptop's SLH-DSA gas against the thread's anchor may be up to about 3 % high, the
+  conservative direction (the 0.97 ceiling ratio could be about 0.94); within `pqbench` bor's
+  `0x01` after the SLH-DSA work was only 0.6 % slower than before it (41.12 against 40.89 µs), so
+  the real effect is probably smaller. The i7-8700K desktop had no throttle event and ran at
+  4.7 GHz (median) in every program.
 - The C library matters mainly for the Rust reference. Two runs of the same code linked against
   glibc instead of musl (2026-12-16, `results/glibc-build-20261216/`) gave the same figures for bor
-  `0x0115`, `0x0113`, `0x0102` and ECRECOVER within 0.6 % (the circl SHAKE path was 1 to 2 % slower
+  `0x0115`, `0x0113`, `0x0102` and ECRECOVER within 0.6 % (the circl SHAKE path was 0.9 to 1.5 % slower
   then, within run-to-run variation), but RustCrypto 3 to 6 % faster: under musl each verification
   costs about 3.6 µs more in its fixed part and 2 to 5 % more per hash call. Parsing and
   verification in slh-dsa 0.2.0 do not allocate (the signature is copied into stack arrays), so the
@@ -341,6 +368,18 @@ Figures from the laptop's 2026-12-18 06:28 run unless the i7-8700K or another ru
 
 ## Limits
 
+- Implied gas is parity with ECRECOVER's 3,000 gas, the thread's convention: a precompile is
+  "priced below parity" when its draft price buys less than its time at ECRECOVER's rate. The
+  method does not test whether ECRECOVER's own price is right, and it says nothing about a chain's
+  gas-per-second budget or its denial-of-service margin.
+- Polygon's own build was not measured. The code here is this project's port of Polygon's draft
+  pull request into Shibarium's bor (`third_party/PROVENANCE.md`, patch 0003). The differences:
+  circl v1.6.3 instead of v1.6.5 for SLH-DSA, whose verification path is identical (the two
+  versions differ only in reading signing randomness and a pre-hash bounds check); Go 1.22.12
+  instead of Go 1.27, so Go's `crypto/sha256`, which circl's SHA2 path uses, may differ in speed;
+  ML-DSA-65 through circl here, through Go 1.27's `crypto/mldsa` in Polygon's build; and Polygon's
+  per-block verification cache was not ported, which an attacker who sends distinct signatures
+  does not hit anyway (its fuzzers were not ported either).
 - Library calls, not a node: no EVM, no gas metering, no block context, no state access; per-call
   overhead of a real `CALL` to a precompile is not included, and the same holds for ECRECOVER, so it
   cancels in the ratio only to the extent it is equal.
@@ -350,6 +389,13 @@ Figures from the laptop's 2026-12-18 06:28 run unless the i7-8700K or another ru
   ECRECOVER differ between CPUs: the thread's three machines give 10,800 to 52,200 gas for the same
   library (RustCrypto SHA2-128s), and even the ratio between the two ECRECOVER references differs
   (1.51 on the laptop, 1.40 on the 8700K).
+- Timings depend on the CPU's microcode and the kernel's mitigations for it. The result files up to
+  `5bf6e46` do not record the microcode revision (`run.sh` records it from `/proc/cpuinfo` since
+  then); they record the kernel's vulnerability lines (`L` lines from `lscpu`). On the i7-8700K the
+  kernel reported "Old microcode: Vulnerable" and "Gather data sampling: Vulnerable: No
+  microcode", with page-table isolation and IBRS among the mitigations. The timed loops make no
+  system calls, so kernel-entry mitigations should matter little, but a different microcode can
+  change user-space timings; the same CPU with current microcode may give other figures.
 - The compiler is not the node's. A Shibarium release (`third_party/bor/Makefile`,
   `third_party/bor/.goreleaser.yml`) builds with Go 1.22.1 and the gcc of `goreleaser-cross:v1.22.1`
   against glibc; here Go 1.22.12, gcc 13.3.0 and musl. cgo and the libsecp256k1 source are the
@@ -390,24 +436,34 @@ per three passes (11 to 15 MB of text for three passes, up to about 40 MB for ei
 
 **With the published binaries** (the release archive `slhdsa-bench-pack-<date>-<commit>.tar.gz`):
 
-    sha256sum -c slhdsa-bench-pack-*.tar.gz.sha256     # the archive is the published one
+    sha256sum -c slhdsa-bench-pack-*.tar.gz.sha256     # the download is intact
     tar xzf slhdsa-bench-pack-*.tar.gz && cd slhdsa-bench-pack-*/
     ./run.sh                                             # or: bash run.sh
 
-`run.sh` checks every file of the archive against `SHA256SUMS` before anything runs. If a file
-differs it names the files and stops (exit 1); `--allow-modified` runs modified files on purpose
-and marks the result `NOT VALID`. It then detects the CPU model and `sha_ni`, pins its timing
+The `.sha256` travels with the archive, so it shows only that the download is intact, not that the
+archive is the one this repository describes. The independent check is `release/SHA256SUMS` in
+the git repository, the tracked hashes of the published binaries: with the repository at the
+commit in `BUNDLE-COMMIT.txt`, `grep -v -e vecgen -e vecimport release/SHA256SUMS | diff -
+bin/SHA256SUMS` (run in the unpacked folder, `release/` taken from the repository) prints nothing.
+The release notes of each version also give the archive's SHA-256.
+
+`run.sh` checks every file listed in the archive's `SHA256SUMS` before anything runs, and refuses
+files it does not list (outside `results/`, where it writes). If a file differs or is extra it
+names the files and stops (exit 1); `--allow-modified` runs them on purpose and marks the result
+`NOT VALID`. It then detects the CPU model and `sha_ni`, pins its timing
 thread to one performance core, runs this project's vectors and the andreolf worst-case pairs until
 the medians are stable, and ends with one line to copy, for example:
 
-    slhdsa-bench-pack <commit> | <CPU model> | sha_ni no | ECRECOVER: bor 0x01 <t> us, thread libsecp256k1 0.6 <t> us | SLH-DSA-SHA2-128s bor 0x0115: median <t> us, slowest measured <t> us (<vector>, <calls> calls), andreolf-worst max <t> us | gas vs bor ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | gas vs thread ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | Polygon price 41,012 | <n> passes, spread <s>%
+    slhdsa-bench-pack <commit> | <CPU model> | sha_ni no | ECRECOVER: bor 0x01 <t> us, thread libsecp256k1 0.6 <t> us | SLH-DSA-SHA2-128s bor 0x0115: median <t> us, slowest measured <t> us (<vector>, <calls> calls), andreolf-worst max <t> us | gas vs bor ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | gas vs thread ECRECOVER: median <g>, slowest measured <g>, ceiling (extrapolated, 3,825 calls) <g> | Polygon draft price 41,012 | <n> passes, spread <s>%
 
 The line ends with `NOT STABLE` if the per-pass medians never agreed within 2 %, with the clock
 source if it is not `tsc`, and with `NOT VALID` after a self-check failure or a modified file.
 The raw timings and the machine state (CPU model and flags, kernel version, clock source, governor,
 turbo, frequency and throttle counters after every program, load; no hostname, user name or path)
 are in `results/<cpu>-<time>.txt.xz`; send that file with the line.
-`python3 scripts/evaluate.py results/<file>` prints the full gas tables. Options: `bash run.sh --help`.
+`python3 -I scripts/evaluate.py results/<file>` prints the full gas tables (`-I`: no file in
+`scripts/` can stand in for a standard module; the scripts restart themselves with it if it is
+missing). Options: `bash run.sh --help`.
 
 **Building the binaries yourself** (instead of trusting ours): Linux x86-64, Go 1.22.12, Rust
 1.99.1 with the target `x86_64-unknown-linux-musl`, gcc and musl-gcc (Ubuntu 24.04: `gcc`,

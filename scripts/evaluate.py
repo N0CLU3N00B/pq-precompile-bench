@@ -22,15 +22,21 @@ Per implementation and parameter set:
              README), i.e. an extrapolation, marked as such
 
 Usage:
-  python3 scripts/evaluate.py RESULT [RESULT ...]   gas tables (.txt or .txt.xz)
-  python3 scripts/evaluate.py --line RESULT          the one-line summary
-  python3 scripts/evaluate.py --stable RESULT        exit 0 if the per-pass medians
-                                                     agree within 2 %, else 1
-Standard library only.
+  python3 -I scripts/evaluate.py RESULT [RESULT ...]   gas tables (.txt or .txt.xz)
+  python3 -I scripts/evaluate.py --line RESULT          the one-line summary
+  python3 -I scripts/evaluate.py --stable RESULT        exit 0 if the per-pass medians
+                                                        agree within 2 %, else 1
+Standard library only. Without -I the script restarts itself with it, so that no
+file in its own folder (or on PYTHONPATH) can stand in for a standard module.
 """
+import sys
+
+if not sys.flags.isolated:  # sys and os are loaded before any folder is searched
+    import os
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv])
+
 import lzma
 import statistics
-import sys
 from collections import defaultdict
 
 ECR_GAS = 3000
@@ -172,7 +178,7 @@ def fmt_gas(g):
 def table(r, w, ecr, label):
     w(f"Implied gas against {label} (t = {fmt_us(ecr)} µs, 1 µs = {gas(1000, ecr):,.1f} gas):")
     w("")
-    w("| Set | Precompile, current price (32-byte msg) | Implementation | Median µs | Median gas | Slowest measured µs (vector, calls) | Slowest measured gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price | Spread over passes (median / slowest) |")
+    w("| Set | Precompile, Polygon draft price (32-byte msg) | Implementation | Median µs | Median gas | Slowest measured µs (vector, calls) | Slowest measured gas | Ceiling extrapolated µs (calls) | Ceiling gas | Ceiling gas ÷ price | Spread over passes (median / slowest) |")
     w("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for impl, st in r.impls():
         addr, price, src = PRICES.get(st, ("-", None, ""))
@@ -182,7 +188,7 @@ def table(r, w, ecr, label):
         if (impl, st) in r.batches:
             t = statistics.median(r.batches[(impl, st)])
             g = gas(t, ecr)
-            ratio = f"{g / price:,.2f}" if price else "-"
+            ratio = f"{g / price:,.2f} (median)" if price else "-"
             w(f"| {st} | {price_s} | {impl} | {t / 1000:,.3f} | {g:,.1f} | - | - | - | - | {ratio} | {spread_s} |")
             continue
         med, (wk, wid, wt), tc, _ = r.stats(impl, st)
@@ -192,7 +198,7 @@ def table(r, w, ecr, label):
             ceil_s, ceil_g = f"{fmt_us(tc)} ({CEILING[st]:,})", fmt_gas(gas(tc, ecr))
             ratio = f"{gas(tc, ecr) / price:,.2f}" if price else "-"
         else:
-            ceil_s, ceil_g, ratio = "-", "-", (f"{gas(wt, ecr) / price:,.2f} (worst)" if price else "-")
+            ceil_s, ceil_g, ratio = "-", "-", (f"{gas(wt, ecr) / price:,.2f} (slowest)" if price else "-")
         w(f"| {st} | {price_s} | {impl} | {fmt_us(med)} | {fmt_gas(gas(med, ecr))} | {worst_s} | {fmt_gas(gas(wt, ecr))} | {ceil_s} | {ceil_g} | {ratio} | {spread_s} |")
     w("")
     w(f"The stability rule of run.sh covers the four series of the summary line (limit {STABLE_LIMIT:.0%}); "
@@ -213,7 +219,7 @@ def report(path):
       f"bench pack {meta.get('pack_version', '?')}")
     w(f"- SHA-NI: {meta.get('flag_sha_ni', '?')}; AVX2: {meta.get('flag_avx2', '?')}; AVX-512F: {meta.get('flag_avx512f', '?')}; "
       f"emulated no-SHA-NI run: {'yes' if meta.get('emulate_no_sha_ni') == '1' else 'no'}")
-    w(f"- kernel {meta.get('kernel', '?')}; pinned CPU {meta.get('pinned_cpu', '?')} (core type {meta.get('core_type', '?')}); "
+    w(f"- kernel {meta.get('kernel', '?')}; microcode {meta.get('microcode', 'not recorded')}; pinned CPU {meta.get('pinned_cpu', '?')} (core type {meta.get('core_type', '?')}); "
       f"governor {meta.get('governor', '?')} ({meta.get('scaling_driver', '?')}); intel_pstate no_turbo {meta.get('intel_pstate_no_turbo', '?')}; "
       f"boost {meta.get('cpufreq_boost', '?')}")
     w(f"- throttle counters before/after (core): {meta.get('before_core_throttle_count', '?')} / {meta.get('after_core_throttle_count', '?')}; "
@@ -307,7 +313,7 @@ def line(path):
     ]
     if r.ecr_thread:
         parts.append(gas_part("thread", r.ecr_thread))
-    parts.append(f"Polygon price {price:,}")
+    parts.append(f"Polygon draft price {price:,}")
     s = stability(r)
     parts.append(f"{len(r.passes())} passes, spread {s[0]:.1%}" if s else f"{len(r.passes())} pass")
     if not s or s[0] > STABLE_LIMIT or m.get("stable") == "no":

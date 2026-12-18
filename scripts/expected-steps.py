@@ -5,7 +5,14 @@
 len2 = 3) when the 32 message nibbles are uniform: steps = C + 45 - digitsum16(C)
 with C = sum(15 - nibble). Exact arithmetic over the distribution of C; the
 checksum digits are not uniform, so the mean is not 35 x 7.5 = 262.5.
+Run it as python3 -I scripts/expected-steps.py; without -I it restarts itself with it.
 """
+import sys
+
+if not sys.flags.isolated:  # no file in this folder may stand in for a standard module
+    import os
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv])
+
 from fractions import Fraction
 
 
